@@ -7,9 +7,21 @@ export const ToolCall = z.object({
     name: z.string(),
     arguments: z.string(),
   })
+});
+export type ToolCall = z.infer<typeof ToolCall>;
+// Represents the generic tool definition wire format expected by the LLM API.
+// `parameters` accepts any JSON object generated from an args schema.
+export const ToolDefinition = z.object({
+  type: z.literal("function"),
+  function: z.object({
+    name: z.string(),
+    description: z.string(),
+    parameters: z.record(z.string(), z.unknown()),
+  }),
+});
+export type ToolDefinition = z.infer<typeof ToolDefinition>;
 
-})
-const System = z.object({ role: z.literal("system"), content: z.string(),})
+const System = z.object({ role: z.literal("system"), content: z.string(), });
 const User = z.object({ role: z.literal("user"), content: z.string(),});
 const Assistant = z.object({ role: z.literal("assistant"), content: z.string().nullable(), tool_calls: z.array(ToolCall).optional()})
 const ToolResult = z.object({ role: z.literal("tool"), content: z.string(), tool_call_id: z.string(),})
