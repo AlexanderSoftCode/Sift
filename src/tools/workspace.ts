@@ -1,10 +1,11 @@
 import { realpathSync, statSync } from "node:fs";
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
+import { ToolError } from "./errors";
 
-export class WorkspaceError extends Error {
-  constructor(message: string) {
-    super(message);
+export class WorkspaceError extends ToolError {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = "WorkspaceError";
   }
 }
