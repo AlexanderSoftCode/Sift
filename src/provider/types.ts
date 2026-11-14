@@ -6,7 +6,7 @@ export const ToolCall = z.object({
   function: z.object({
     name: z.string(),
     arguments: z.string(),
-  })
+  }),
 });
 export type ToolCall = z.infer<typeof ToolCall>;
 // Represents the generic tool definition wire format expected by the LLM API.
@@ -21,10 +21,18 @@ export const ToolDefinition = z.object({
 });
 export type ToolDefinition = z.infer<typeof ToolDefinition>;
 
-const System = z.object({ role: z.literal("system"), content: z.string(), });
-const User = z.object({ role: z.literal("user"), content: z.string(),});
-const Assistant = z.object({ role: z.literal("assistant"), content: z.string().nullable(), tool_calls: z.array(ToolCall).optional()})
-const ToolResult = z.object({ role: z.literal("tool"), content: z.string(), tool_call_id: z.string(),})
+const System = z.object({ role: z.literal("system"), content: z.string() });
+const User = z.object({ role: z.literal("user"), content: z.string() });
+const Assistant = z.object({
+  role: z.literal("assistant"),
+  content: z.string().nullable(),
+  tool_calls: z.array(ToolCall).optional(),
+});
+const ToolResult = z.object({
+  role: z.literal("tool"),
+  content: z.string(),
+  tool_call_id: z.string(),
+});
 
 export const Message = z.discriminatedUnion("role", [System, User, Assistant, ToolResult]);
-export type Message = z.infer<typeof Message>
+export type Message = z.infer<typeof Message>;

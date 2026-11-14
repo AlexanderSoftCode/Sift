@@ -8,10 +8,9 @@ export type APIErrorKind =
   | "auth"
   | "bad_request"
   | "not_found"
-  | "cancelled"
+  | "cancelled";
 
 export class APIError extends Error {
-
   readonly kind: APIErrorKind;
   readonly status?: number;
   readonly retryAfterMs?: number;
@@ -23,7 +22,7 @@ export class APIError extends Error {
       status?: number;
       retryAfterMs?: number;
       cause?: unknown;
-    }
+    },
   ) {
     super(message, { cause: options?.cause });
     this.name = "APIError";
