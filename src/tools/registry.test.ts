@@ -26,7 +26,6 @@ function call(name: string, args: string): ToolCall {
   return { id: "call_1", type: "function", function: { name, arguments: args } };
 }
 
-// A tool whose behavior each test picks through its argument
 const probe = defineTool({
   name: "probe",
   description: "test tool",

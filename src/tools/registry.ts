@@ -3,19 +3,14 @@ import type { ToolCall, ToolDefinition } from "../provider/types";
 import { ToolError } from "./errors";
 import type { Workspace } from "./workspace";
 
-// A tool is its wire definition, the schema that validates its arguments, and a plain
-// async function over already-validated, typed arguments. Executors never see raw
-// model output, so script mode (v1.x) can call them directly with typed args.
 export interface Tool<A extends z.ZodType = z.ZodType> {
   readonly name: string;
   readonly definition: ToolDefinition;
   readonly args: A;
-  // Method syntax (not a property arrow) so a Tool<typeof ReadFileArgs> fits in a
-  // Tool[] registry: TypeScript checks method parameters bivariantly.
+  // Method syntax: parameters are checked bivariantly, so Tool<typeof X> fits in Tool[].
   execute(ws: Workspace, args: z.infer<A>): Promise<string>;
 }
 
-// Why a dispatch failed; the repair loop (M5) retries only "invalid_args".
 export type DispatchError = "unknown_tool" | "invalid_args" | "tool_error";
 
 export interface DispatchResult {
@@ -24,13 +19,10 @@ export interface DispatchResult {
 }
 
 export interface ToolRegistry {
-  // In registration order, so the prompt prefix stays byte-stable across runs
   readonly definitions: readonly ToolDefinition[];
   dispatch(ws: Workspace, call: ToolCall): Promise<DispatchResult>;
 }
 
-// Builds the definition from the args schema, so the JSON schema the model sees and
-// the schema dispatch validates against can never drift apart.
 export function defineTool<A extends z.ZodType>(spec: {
   name: string;
   description: string;
@@ -93,8 +85,6 @@ export function createRegistry(tools: readonly Tool[]): ToolRegistry {
       try {
         return { content: await tool.execute(ws, parsed.data) };
       } catch (err) {
-        // Expected failures become a tool result the model can act on. err.cause stays
-        // out of context; the event log (M1) records it. Anything else is a real bug.
         if (err instanceof ToolError) {
           return { content: `error: ${err.message}`, error: "tool_error" };
         }
