@@ -1,6 +1,21 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 
+export const RG_DEFAULT_ARGS = [
+  "--no-config",
+  "--hidden",
+  "--glob=!.git",
+  "--no-require-git",
+  "--no-ignore-global",
+] as const;
+
+export type RipgrepResult =
+  | { kind: "ok"; stdout: string }
+  | { kind: "no_matches" }
+  | { kind: "error"; stderr: string }
+  | { kind: "timeout" };
+export const RG_TIMEOUT_MS = 10_000;
+
 export class RipgrepNotFoundError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
@@ -12,7 +27,9 @@ export function resolveRipgrep(
   repoRoot = path.join(import.meta.dir, "..", ".."),
   execPath = process.execPath,
 ): string {
-  const isSourceCheckout = existsSync(path.join(repoRoot, "scripts", "fetch-rg.ts"));
+  const isSourceCheckout = existsSync(
+    path.join(repoRoot, "scripts", "fetch-rg.ts"),
+  );
 
   const candidate = isSourceCheckout
     ? path.join(repoRoot, "vendor", `${process.platform}-${process.arch}`, "rg")
@@ -24,4 +41,36 @@ export function resolveRipgrep(
     ? "run `bun run scripts/fetch-rg.ts`"
     : "reinstall @atwarp/sift";
   throw new RipgrepNotFoundError(`ripgrep (rg) not found; ${hint}`);
+}
+
+export async function runRipgrep(
+  rgPath: string,
+  args: readonly string[],
+  cwd: string,
+  timeoutMs = RG_TIMEOUT_MS,
+): Promise<RipgrepResult> {
+  const proc = Bun.spawn([rgPath, ...RG_DEFAULT_ARGS, ...args], {
+    cwd,
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: timeoutMs,
+    killSignal: "SIGKILL",
+  });
+
+  const [stdout, stderr, exitCode] = await Promise.all([
+    proc.stdout.text(),
+    proc.stderr.text(),
+    proc.exited,
+  ]);
+  const timedOut = proc.signalCode !== null;
+  if (timedOut) {
+    return { kind: "timeout" };
+  }
+  if (exitCode === 1) {
+    return { kind: "no_matches" };
+  }
+  if (exitCode !== 0) {
+    return { kind: "error", stderr };
+  }
+  return { kind: "ok", stdout };
 }
