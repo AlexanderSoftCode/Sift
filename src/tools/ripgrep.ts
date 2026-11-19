@@ -1,11 +1,11 @@
 import { existsSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import path from "node:path";
 
 export const RG_DEFAULT_ARGS = [
   "--no-config",
   "--hidden",
   "--glob=!.git",
-  "--no-require-git",
   "--no-ignore-global",
   "--no-messages",
 ] as const;
@@ -46,7 +46,8 @@ export async function runRipgrep(
   cwd: string,
   timeoutMs = RG_TIMEOUT_MS,
 ): Promise<RipgrepResult> {
-  const proc = Bun.spawn([rgPath, ...RG_DEFAULT_ARGS, ...args], {
+  const gitArgs = (await isInsideGitRepo(cwd)) ? [] : ["--no-require-git"];
+  const proc = Bun.spawn([rgPath, ...RG_DEFAULT_ARGS, ...gitArgs, ...args], {
     cwd,
     stdout: "pipe",
     stderr: "pipe",
@@ -71,4 +72,18 @@ export async function runRipgrep(
     return { kind: "error", stderr };
   }
   return { kind: "ok", stdout };
+}
+
+async function isInsideGitRepo(dir: string): Promise<boolean> {
+  let current = path.resolve(dir);
+  while (true) {
+    const found = await stat(path.join(current, ".git")).then(
+      () => true,
+      () => false,
+    );
+    if (found) return true;
+    const parent = path.dirname(current);
+    if (parent === current) return false;
+    current = parent;
+  }
 }

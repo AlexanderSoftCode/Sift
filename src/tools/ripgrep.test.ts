@@ -210,6 +210,39 @@ describe("runRipgrep", () => {
       expect(files(result)).toEqual([".gitignore", "a.ts"]);
     });
 
+    test("an ignore-everything .gitignore above a git workspace does not hide it", async () => {
+      await writeFile(path.join(tmp, ".gitignore"), "*\n");
+      await mkdir(path.join(ws, ".git"));
+      await put("a.ts");
+      const result = await runRipgrep(rg, ["--files", "--null"], ws);
+      expect(files(result)).toEqual(["a.ts"]);
+    });
+
+    test("a .git file, as in worktrees and submodules, also marks the repo boundary", async () => {
+      await writeFile(path.join(tmp, ".gitignore"), "*\n");
+      await put(".git", "gitdir: /elsewhere\n");
+      await put("a.ts");
+      const result = await runRipgrep(rg, ["--files", "--null"], ws);
+      expect(files(result)).toEqual(["a.ts"]);
+    });
+
+    test("searching a subdirectory of a git repo keeps the root .gitignore", async () => {
+      await mkdir(path.join(ws, ".git"));
+      await put(".gitignore", "sub/ignored/\n");
+      await put("sub/b.ts");
+      await put("sub/ignored/c.ts");
+      const result = await runRipgrep(rg, ["--files", "--null"], path.join(ws, "sub"));
+      expect(files(result)).toEqual(["b.ts"]);
+    });
+
+    test("searching a subdirectory outside a git repo keeps the root .gitignore", async () => {
+      await put(".gitignore", "sub/ignored/\n");
+      await put("sub/b.ts");
+      await put("sub/ignored/c.ts");
+      const result = await runRipgrep(rg, ["--files", "--null"], path.join(ws, "sub"));
+      expect(files(result)).toEqual(["b.ts"]);
+    });
+
     test("ignores RIPGREP_CONFIG_PATH", async () => {
       const config = path.join(tmp, "rgrc");
       await writeFile(config, "--glob=!*.ts\n");
