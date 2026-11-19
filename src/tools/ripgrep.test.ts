@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { ToolError } from "./errors";
-import { RipgrepNotFoundError, resolveRipgrep } from "./ripgrep";
+import { RipgrepNotFoundError, type RipgrepResult, resolveRipgrep, runRipgrep } from "./ripgrep";
 
 // Fixture layout, rebuilt per test:
 //   <tmp>/repo/              source checkout (only when makeCheckout() is called)
@@ -102,4 +102,94 @@ test("not-found error is not a ToolError, so it can never reach the model", () =
   expect(err).toBeInstanceOf(RipgrepNotFoundError);
   expect(err).not.toBeInstanceOf(ToolError);
   expect(err.name).toBe("RipgrepNotFoundError");
+});
+
+describe("runRipgrep", () => {
+  const rg = resolveRipgrep();
+  let ws: string;
+
+  beforeEach(async () => {
+    ws = path.join(tmp, "ws");
+    await mkdir(ws);
+  });
+
+  async function put(rel: string, content = ""): Promise<void> {
+    await mkdir(path.dirname(path.join(ws, rel)), { recursive: true });
+    await writeFile(path.join(ws, rel), content);
+  }
+
+  function files(result: RipgrepResult): string[] {
+    if (result.kind !== "ok") throw new Error(`expected ok, got ${result.kind}`);
+    return result.stdout.split("\0").filter(Boolean).sort();
+  }
+
+  test("ok returns stdout with paths relative to cwd", async () => {
+    await put("a.ts");
+    await put("src/b.ts");
+    const result = await runRipgrep(rg, ["--files", "--null"], ws);
+    expect(files(result)).toEqual(["a.ts", "src/b.ts"]);
+  });
+
+  test("exit 1 is no_matches with no payload", async () => {
+    await put("a.ts");
+    const result = await runRipgrep(rg, ["--files", "--glob", "*.nope"], ws);
+    expect(result).toEqual({ kind: "no_matches" });
+  });
+
+  test("exit 2 is error carrying rg's stderr", async () => {
+    await put("a.ts");
+    const result = await runRipgrep(rg, ["--files", "--glob", "{a"], ws);
+    expect(result.kind).toBe("error");
+    if (result.kind === "error") expect(result.stderr).toContain("unclosed");
+  });
+
+  test("output larger than the pipe buffer does not deadlock", async () => {
+    await put("big.txt", "x\n".repeat(100_000));
+    const result = await runRipgrep(rg, ["x"], ws);
+    expect(result.kind).toBe("ok");
+    if (result.kind === "ok") expect(result.stdout.length).toBeGreaterThan(64 * 1024);
+  });
+
+  test("a process still running at the timeout is killed and reported as timeout", async () => {
+    const fake = path.join(tmp, "slow-rg");
+    await writeFile(fake, "#!/bin/sh\nexec sleep 10\n");
+    await chmod(fake, 0o755);
+    const started = performance.now();
+    const result = await runRipgrep(fake, [], ws, 50);
+    expect(result).toEqual({ kind: "timeout" });
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
+  describe("default args", () => {
+    test("includes dotfiles but never .git", async () => {
+      await put(".env");
+      await put(".git/config");
+      await put("a.ts");
+      const result = await runRipgrep(rg, ["--files", "--null"], ws);
+      expect(files(result)).toEqual([".env", "a.ts"]);
+    });
+
+    test("honors .gitignore outside a git repository", async () => {
+      await put(".gitignore", "ignored/\n");
+      await put("ignored/x.ts");
+      await put("a.ts");
+      const result = await runRipgrep(rg, ["--files", "--null"], ws);
+      expect(files(result)).toEqual([".gitignore", "a.ts"]);
+    });
+
+    test("ignores RIPGREP_CONFIG_PATH", async () => {
+      const config = path.join(tmp, "rgrc");
+      await writeFile(config, "--glob=!*.ts\n");
+      await put("a.ts");
+      const previous = process.env.RIPGREP_CONFIG_PATH;
+      process.env.RIPGREP_CONFIG_PATH = config;
+      try {
+        const result = await runRipgrep(rg, ["--files", "--null"], ws);
+        expect(files(result)).toEqual(["a.ts"]);
+      } finally {
+        if (previous === undefined) delete process.env.RIPGREP_CONFIG_PATH;
+        else process.env.RIPGREP_CONFIG_PATH = previous;
+      }
+    });
+  });
 });
