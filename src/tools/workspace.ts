@@ -28,11 +28,15 @@ export class Workspace {
     try {
       this.root = realpathSync(resolvedRoot);
     } catch {
-      throw new WorkspaceError(`workspace root does not exist: ${resolvedRoot}`);
+      throw new WorkspaceError(
+        `workspace root does not exist: ${resolvedRoot}`,
+      );
     }
 
     if (!statSync(this.root).isDirectory()) {
-      throw new WorkspaceError(`workspace root is not a directory: ${this.root}`);
+      throw new WorkspaceError(
+        `workspace root is not a directory: ${this.root}`,
+      );
     }
   }
 
@@ -71,7 +75,9 @@ export class Workspace {
         // realpath fails on a dangling symlink, but lstat still sees the link
         const stats = await lstat(current).catch(() => null);
         if (stats?.isSymbolicLink()) {
-          throw new WorkspaceError(`path goes through a dangling symlink: ${input}`);
+          throw new WorkspaceError(
+            `path goes through a dangling symlink: ${input}`,
+          );
         }
         missing.unshift(path.basename(current));
         current = path.dirname(current);
@@ -80,7 +86,9 @@ export class Workspace {
 
       const full = path.join(real, ...missing);
       if (!this.contains(full)) {
-        throw new WorkspaceError(`path escapes workspace via symlink: ${input}`);
+        throw new WorkspaceError(
+          `path escapes workspace via symlink: ${input}`,
+        );
       }
       return { abs: full, rel: path.relative(this.root, full) || "." };
     }
@@ -88,7 +96,9 @@ export class Workspace {
 
   private contains(p: string): boolean {
     // Root "/" already ends with a separator; appending another would match nothing
-    const prefix = this.root.endsWith(path.sep) ? this.root : this.root + path.sep;
+    const prefix = this.root.endsWith(path.sep)
+      ? this.root
+      : this.root + path.sep;
     return p === this.root || p.startsWith(prefix);
   }
 }

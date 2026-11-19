@@ -55,19 +55,27 @@ describe("Workspace constructor", () => {
     expect(linked.root).toBe(root);
     // If the root were kept as the link path, every realpath'd child would
     // fall outside it and this would throw
-    expect(await linked.resolve("a.txt")).toEqual({ abs: path.join(root, "a.txt"), rel: "a.txt" });
+    expect(await linked.resolve("a.txt")).toEqual({
+      abs: path.join(root, "a.txt"),
+      rel: "a.txt",
+    });
   });
 
   test("rejects a missing root, a file root, and a null byte", () => {
     expect(() => new Workspace(path.join(tmp, "nope"))).toThrow(WorkspaceError);
-    expect(() => new Workspace(path.join(root, "a.txt"))).toThrow(WorkspaceError);
+    expect(() => new Workspace(path.join(root, "a.txt"))).toThrow(
+      WorkspaceError,
+    );
     expect(() => new Workspace(`${root}\0`)).toThrow(WorkspaceError);
   });
 });
 
 describe("Workspace.resolve inside the root", () => {
   test("maps relative and absolute inputs to the same file", async () => {
-    const expected = { abs: path.join(root, "src", "index.ts"), rel: "src/index.ts" };
+    const expected = {
+      abs: path.join(root, "src", "index.ts"),
+      rel: "src/index.ts",
+    };
     expect(await ws.resolve("src/index.ts")).toEqual(expected);
     expect(await ws.resolve("./src/../src/index.ts")).toEqual(expected);
     // An absolute input still yields a root-relative rel, so no host path reaches display or logs
@@ -108,7 +116,10 @@ describe("Workspace.resolve inside the root", () => {
 
   test("allows '..' that climbs out and back into the root", async () => {
     const back = path.join("..", "work", "a.txt");
-    expect(await ws.resolve(back)).toEqual({ abs: path.join(root, "a.txt"), rel: "a.txt" });
+    expect(await ws.resolve(back)).toEqual({
+      abs: path.join(root, "a.txt"),
+      rel: "a.txt",
+    });
   });
 });
 
@@ -136,7 +147,10 @@ describe("Workspace.resolve escape attempts", () => {
   });
 
   test("rejects an absolute symlink pointing outside", async () => {
-    await symlink(path.join(tmp, "outside", "secret.txt"), path.join(root, "abs-link"));
+    await symlink(
+      path.join(tmp, "outside", "secret.txt"),
+      path.join(root, "abs-link"),
+    );
     await rejection("abs-link");
   });
 
@@ -155,12 +169,18 @@ describe("Workspace.resolve escape attempts", () => {
   test("rejects a dangling symlink whose target is outside", async () => {
     // realpath gives ENOENT here; a plain walk-up-on-ENOENT would accept it and
     // write_file would create <tmp>/outside/planted.txt
-    await symlink(path.join(tmp, "outside", "planted.txt"), path.join(root, "planted"));
+    await symlink(
+      path.join(tmp, "outside", "planted.txt"),
+      path.join(root, "planted"),
+    );
     await rejection("planted");
   });
 
   test("rejects a path through a dangling symlinked directory", async () => {
-    await symlink(path.join(tmp, "outside", "no-such-dir"), path.join(root, "gone"));
+    await symlink(
+      path.join(tmp, "outside", "no-such-dir"),
+      path.join(root, "gone"),
+    );
     await rejection("gone/file.txt");
   });
 
@@ -175,8 +195,12 @@ describe("Workspace.resolve escape attempts", () => {
     // leak whether files outside the root exist
     const existing = await rejection("../outside/secret.txt");
     const missing = await rejection("../outside/missing.txt");
-    expect(existing.message).toBe("path escapes workspace: ../outside/secret.txt");
-    expect(missing.message).toBe("path escapes workspace: ../outside/missing.txt");
+    expect(existing.message).toBe(
+      "path escapes workspace: ../outside/secret.txt",
+    );
+    expect(missing.message).toBe(
+      "path escapes workspace: ../outside/missing.txt",
+    );
   });
 });
 

@@ -71,7 +71,10 @@ export function createRegistry(tools: readonly Tool[]): ToolRegistry {
       try {
         raw = JSON.parse(call.function.arguments);
       } catch {
-        return { content: `error: ${name}: arguments are not valid JSON`, error: "invalid_args" };
+        return {
+          content: `error: ${name}: arguments are not valid JSON`,
+          error: "invalid_args",
+        };
       }
 
       const parsed = tool.args.safeParse(raw);

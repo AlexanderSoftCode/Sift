@@ -5,7 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { ToolDefinition } from "../provider/types";
-import { executeReadFile, ReadFileArgs, ReadFileError, readFileTool } from "./read_file";
+import {
+  executeReadFile,
+  ReadFileArgs,
+  ReadFileError,
+  readFileTool,
+} from "./read_file";
 import { Workspace, WorkspaceError } from "./workspace";
 
 describe("readFileTool definition", () => {
@@ -14,7 +19,9 @@ describe("readFileTool definition", () => {
   });
 
   test("the advertised JSON schema comes from the same args schema dispatch validates", () => {
-    expect(readFileTool.definition.function.parameters).toEqual(z.toJSONSchema(ReadFileArgs));
+    expect(readFileTool.definition.function.parameters).toEqual(
+      z.toJSONSchema(ReadFileArgs),
+    );
     expect(readFileTool.args).toBe(ReadFileArgs);
   });
 });
@@ -52,7 +59,10 @@ describe("executeReadFile", () => {
     await rm(tmp, { recursive: true, force: true });
   });
 
-  async function write(rel: string, content: string | Uint8Array): Promise<void> {
+  async function write(
+    rel: string,
+    content: string | Uint8Array,
+  ): Promise<void> {
     await Bun.write(path.join(root, rel), content);
   }
 
@@ -67,7 +77,10 @@ describe("executeReadFile", () => {
   }
 
   function numbered(from: number, count: number): string {
-    return Array.from({ length: count }, (_, i) => `${from + i}\tline ${from + i}`).join("\n");
+    return Array.from(
+      { length: count },
+      (_, i) => `${from + i}\tline ${from + i}`,
+    ).join("\n");
   }
 
   function fileOfLines(count: number): string {
@@ -77,7 +90,9 @@ describe("executeReadFile", () => {
   describe("output", () => {
     test("numbers each line, tab-separated", async () => {
       await write("a.txt", "alpha\nbeta");
-      expect(await executeReadFile(ws, { path: "a.txt" })).toBe("1\talpha\n2\tbeta");
+      expect(await executeReadFile(ws, { path: "a.txt" })).toBe(
+        "1\talpha\n2\tbeta",
+      );
     });
 
     test("a trailing newline does not add a phantom line", async () => {
@@ -114,32 +129,42 @@ describe("executeReadFile", () => {
 
     test("reads nested paths relative to the root", async () => {
       await write("src/index.ts", "export {};\n");
-      expect(await executeReadFile(ws, { path: "src/index.ts" })).toBe("1\texport {};");
+      expect(await executeReadFile(ws, { path: "src/index.ts" })).toBe(
+        "1\texport {};",
+      );
     });
   });
 
   describe("offset and limit", () => {
     test("returns the requested window with real line numbers", async () => {
       await write("a.txt", fileOfLines(10));
-      const out = await executeReadFile(ws, { path: "a.txt", offset: 4, limit: 3 });
+      const out = await executeReadFile(ws, {
+        path: "a.txt",
+        offset: 4,
+        limit: 3,
+      });
       expect(out.startsWith(numbered(4, 3))).toBe(true);
     });
 
     test("a window reaching exactly the last line has no truncation notice", async () => {
       await write("a.txt", fileOfLines(10));
-      expect(await executeReadFile(ws, { path: "a.txt", offset: 8, limit: 3 })).toBe(
-        numbered(8, 3),
-      );
+      expect(
+        await executeReadFile(ws, { path: "a.txt", offset: 8, limit: 3 }),
+      ).toBe(numbered(8, 3));
     });
 
     test("a limit past the end is clamped, with no notice", async () => {
       await write("a.txt", fileOfLines(3));
-      expect(await executeReadFile(ws, { path: "a.txt", limit: 50 })).toBe(numbered(1, 3));
+      expect(await executeReadFile(ws, { path: "a.txt", limit: 50 })).toBe(
+        numbered(1, 3),
+      );
     });
 
     test("offset equal to the last line returns just that line", async () => {
       await write("a.txt", fileOfLines(3));
-      expect(await executeReadFile(ws, { path: "a.txt", offset: 3 })).toBe(numbered(3, 1));
+      expect(await executeReadFile(ws, { path: "a.txt", offset: 3 })).toBe(
+        numbered(3, 1),
+      );
     });
 
     test("offset past the end rejects and states the valid range", async () => {
@@ -165,7 +190,11 @@ describe("executeReadFile", () => {
 
     test("a model-chosen limit also triggers the notice", async () => {
       await write("a.txt", fileOfLines(10));
-      const out = await executeReadFile(ws, { path: "a.txt", offset: 2, limit: 3 });
+      const out = await executeReadFile(ws, {
+        path: "a.txt",
+        offset: 2,
+        limit: 3,
+      });
       expect(out).toBe(
         `${numbered(2, 3)}\n[truncated: showing lines 2-4 of 10; use offset=5 to continue]`,
       );
@@ -173,7 +202,9 @@ describe("executeReadFile", () => {
 
     test("following the notice's offset reads the rest without a notice", async () => {
       await write("a.txt", fileOfLines(2500));
-      expect(await executeReadFile(ws, { path: "a.txt", offset: 2001 })).toBe(numbered(2001, 500));
+      expect(await executeReadFile(ws, { path: "a.txt", offset: 2001 })).toBe(
+        numbered(2001, 500),
+      );
     });
   });
 
@@ -192,7 +223,10 @@ describe("executeReadFile", () => {
     });
 
     test("a NUL byte in the first chunk marks the file as binary", async () => {
-      await write("a.bin", new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x00, 0x01]));
+      await write(
+        "a.bin",
+        new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x00, 0x01]),
+      );
       const err = await rejection({ path: "a.bin" });
       expect(err).toBeInstanceOf(ReadFileError);
       expect(err.message).toContain("binary");
@@ -217,7 +251,10 @@ describe("executeReadFile", () => {
     });
 
     test("messages never contain the absolute path", async () => {
-      const errs = [await rejection({ path: "nope.txt" }), await rejection({ path: "src" })];
+      const errs = [
+        await rejection({ path: "nope.txt" }),
+        await rejection({ path: "src" }),
+      ];
       for (const err of errs) expect(err.message).not.toContain(root);
     });
   });
