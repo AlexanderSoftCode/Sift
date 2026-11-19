@@ -34,10 +34,5 @@ const ToolResult = z.object({
   tool_call_id: z.string(),
 });
 
-export const Message = z.discriminatedUnion("role", [
-  System,
-  User,
-  Assistant,
-  ToolResult,
-]);
+export const Message = z.discriminatedUnion("role", [System, User, Assistant, ToolResult]);
 export type Message = z.infer<typeof Message>;

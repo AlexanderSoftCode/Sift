@@ -63,9 +63,7 @@ describe("Workspace constructor", () => {
 
   test("rejects a missing root, a file root, and a null byte", () => {
     expect(() => new Workspace(path.join(tmp, "nope"))).toThrow(WorkspaceError);
-    expect(() => new Workspace(path.join(root, "a.txt"))).toThrow(
-      WorkspaceError,
-    );
+    expect(() => new Workspace(path.join(root, "a.txt"))).toThrow(WorkspaceError);
     expect(() => new Workspace(`${root}\0`)).toThrow(WorkspaceError);
   });
 });
@@ -147,10 +145,7 @@ describe("Workspace.resolve escape attempts", () => {
   });
 
   test("rejects an absolute symlink pointing outside", async () => {
-    await symlink(
-      path.join(tmp, "outside", "secret.txt"),
-      path.join(root, "abs-link"),
-    );
+    await symlink(path.join(tmp, "outside", "secret.txt"), path.join(root, "abs-link"));
     await rejection("abs-link");
   });
 
@@ -169,18 +164,12 @@ describe("Workspace.resolve escape attempts", () => {
   test("rejects a dangling symlink whose target is outside", async () => {
     // realpath gives ENOENT here; a plain walk-up-on-ENOENT would accept it and
     // write_file would create <tmp>/outside/planted.txt
-    await symlink(
-      path.join(tmp, "outside", "planted.txt"),
-      path.join(root, "planted"),
-    );
+    await symlink(path.join(tmp, "outside", "planted.txt"), path.join(root, "planted"));
     await rejection("planted");
   });
 
   test("rejects a path through a dangling symlinked directory", async () => {
-    await symlink(
-      path.join(tmp, "outside", "no-such-dir"),
-      path.join(root, "gone"),
-    );
+    await symlink(path.join(tmp, "outside", "no-such-dir"), path.join(root, "gone"));
     await rejection("gone/file.txt");
   });
 
@@ -195,12 +184,8 @@ describe("Workspace.resolve escape attempts", () => {
     // leak whether files outside the root exist
     const existing = await rejection("../outside/secret.txt");
     const missing = await rejection("../outside/missing.txt");
-    expect(existing.message).toBe(
-      "path escapes workspace: ../outside/secret.txt",
-    );
-    expect(missing.message).toBe(
-      "path escapes workspace: ../outside/missing.txt",
-    );
+    expect(existing.message).toBe("path escapes workspace: ../outside/secret.txt");
+    expect(missing.message).toBe("path escapes workspace: ../outside/missing.txt");
   });
 });
 

@@ -22,21 +22,14 @@ export class ReadFileError extends ToolError {
 export const ReadFileArgs = z.object({
   path: z.string(),
 
-  offset: z
-    .number()
-    .int()
-    .gt(0)
-    .optional()
-    .describe("Line number to start reading (1-based)"),
+  offset: z.number().int().gt(0).optional().describe("Line number to start reading (1-based)"),
 
   limit: z
     .number()
     .int()
     .gt(0)
     .optional()
-    .describe(
-      "Maximum number of lines to read (e.g., offset 1 and limit 10 returns lines 1-10)",
-    ),
+    .describe("Maximum number of lines to read (e.g., offset 1 and limit 10 returns lines 1-10)"),
 });
 
 export type ReadFileArgs = z.infer<typeof ReadFileArgs>;
@@ -52,10 +45,7 @@ export const readFileTool = defineTool({
   execute: executeReadFile,
 });
 
-export async function executeReadFile(
-  ws: Workspace,
-  args: ReadFileArgs,
-): Promise<string> {
+export async function executeReadFile(ws: Workspace, args: ReadFileArgs): Promise<string> {
   const { abs, rel } = await ws.resolve(args.path);
   const file = Bun.file(abs);
   let info: Stats;
@@ -77,9 +67,7 @@ export async function executeReadFile(
   }
 
   if (!info.isFile()) {
-    throw new ReadFileError(
-      `read_file: ${rel} is not a file; use bash \`ls\` to list directories`,
-    );
+    throw new ReadFileError(`read_file: ${rel} is not a file; use bash \`ls\` to list directories`);
   }
 
   if (info.size > MAX_FILE_BYTES) {

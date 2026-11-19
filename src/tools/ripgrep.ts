@@ -27,9 +27,7 @@ export function resolveRipgrep(
   repoRoot = path.join(import.meta.dir, "..", ".."),
   execPath = process.execPath,
 ): string {
-  const isSourceCheckout = existsSync(
-    path.join(repoRoot, "scripts", "fetch-rg.ts"),
-  );
+  const isSourceCheckout = existsSync(path.join(repoRoot, "scripts", "fetch-rg.ts"));
 
   const candidate = isSourceCheckout
     ? path.join(repoRoot, "vendor", `${process.platform}-${process.arch}`, "rg")
@@ -37,9 +35,7 @@ export function resolveRipgrep(
 
   if (existsSync(candidate)) return candidate;
 
-  const hint = isSourceCheckout
-    ? "run `bun run scripts/fetch-rg.ts`"
-    : "reinstall @atwarp/sift";
+  const hint = isSourceCheckout ? "run `bun run scripts/fetch-rg.ts`" : "reinstall @atwarp/sift";
   throw new RipgrepNotFoundError(`ripgrep (rg) not found; ${hint}`);
 }
 

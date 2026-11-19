@@ -49,60 +49,42 @@ const registry = createRegistry([readFileTool, probe]);
 
 describe("createRegistry", () => {
   test("definitions keep registration order (byte-stable prefix)", () => {
-    expect(registry.definitions.map((d) => d.function.name)).toEqual([
-      "read_file",
-      "probe",
-    ]);
+    expect(registry.definitions.map((d) => d.function.name)).toEqual(["read_file", "probe"]);
   });
 
   test("rejects two tools with the same name", () => {
-    expect(() => createRegistry([probe, probe])).toThrow(
-      "duplicate tool name: probe",
-    );
+    expect(() => createRegistry([probe, probe])).toThrow("duplicate tool name: probe");
   });
 });
 
 describe("dispatch", () => {
   test("passes validated, typed args through and returns the tool's output", async () => {
     await Bun.write(path.join(tmp, "a.txt"), "hello\n");
-    const result = await registry.dispatch(
-      ws,
-      call("read_file", '{"path":"a.txt"}'),
-    );
+    const result = await registry.dispatch(ws, call("read_file", '{"path":"a.txt"}'));
     expect(result).toEqual({ content: "1\thello" });
   });
 
   test("an unknown tool name lists the available tools", async () => {
     const result = await registry.dispatch(ws, call("nope", "{}"));
     expect(result.error).toBe("unknown_tool");
-    expect(result.content).toBe(
-      "error: unknown tool nope; available tools: read_file, probe",
-    );
+    expect(result.content).toBe("error: unknown tool nope; available tools: read_file, probe");
   });
 
   test("malformed JSON arguments are an invalid_args error", async () => {
     const result = await registry.dispatch(ws, call("read_file", '{"path":'));
     expect(result.error).toBe("invalid_args");
-    expect(result.content).toBe(
-      "error: read_file: arguments are not valid JSON",
-    );
+    expect(result.content).toBe("error: read_file: arguments are not valid JSON");
   });
 
   test("schema violations are an invalid_args error naming the field, and the tool never runs", async () => {
-    const result = await registry.dispatch(
-      ws,
-      call("read_file", '{"path":"a.txt","offset":0}'),
-    );
+    const result = await registry.dispatch(ws, call("read_file", '{"path":"a.txt","offset":0}'));
     expect(result.error).toBe("invalid_args");
     expect(result.content).toStartWith("error: read_file: invalid arguments\n");
     expect(result.content).toContain("offset");
   });
 
   test("a ToolError becomes an error result with its message only, never its cause", async () => {
-    const result = await registry.dispatch(
-      ws,
-      call("probe", '{"mode":"tool_error"}'),
-    );
+    const result = await registry.dispatch(ws, call("probe", '{"mode":"tool_error"}'));
     expect(result).toEqual({
       content: "error: probe: expected failure",
       error: "tool_error",
@@ -111,10 +93,7 @@ describe("dispatch", () => {
   });
 
   test("a real tool's ToolError (missing file) comes through the same way", async () => {
-    const result = await registry.dispatch(
-      ws,
-      call("read_file", '{"path":"missing.txt"}'),
-    );
+    const result = await registry.dispatch(ws, call("read_file", '{"path":"missing.txt"}'));
     expect(result).toEqual({
       content: "error: read_file: file not found: missing.txt",
       error: "tool_error",
@@ -122,8 +101,6 @@ describe("dispatch", () => {
   });
 
   test("any other error is a bug and is rethrown, not shown to the model", async () => {
-    await expect(
-      registry.dispatch(ws, call("probe", '{"mode":"bug"}')),
-    ).rejects.toThrow(TypeError);
+    await expect(registry.dispatch(ws, call("probe", '{"mode":"bug"}'))).rejects.toThrow(TypeError);
   });
 });
