@@ -160,6 +160,39 @@ describe("runRipgrep", () => {
     expect(performance.now() - started).toBeLessThan(5_000);
   });
 
+  describe("unreadable paths", () => {
+    const asRoot = process.getuid?.() === 0;
+    let locked: string;
+
+    beforeEach(async () => {
+      locked = path.join(ws, "locked");
+      await put("locked/b.ts");
+      await chmod(locked, 0o000);
+    });
+
+    afterEach(async () => {
+      await chmod(locked, 0o755);
+    });
+
+    test.skipIf(asRoot)("are skipped silently and the readable results are ok", async () => {
+      await put("ok/a.ts");
+      const result = await runRipgrep(rg, ["--files", "--null"], ws);
+      expect(files(result)).toEqual(["ok/a.ts"]);
+    });
+
+    test.skipIf(asRoot)("leave no_matches when nothing readable matches", async () => {
+      await put("ok/a.ts");
+      const result = await runRipgrep(rg, ["--files", "--glob", "b.ts"], ws);
+      expect(result).toEqual({ kind: "no_matches" });
+    });
+
+    test.skipIf(asRoot)("do not mask a real error such as a bad glob", async () => {
+      const result = await runRipgrep(rg, ["--files", "--glob", "{a"], ws);
+      expect(result.kind).toBe("error");
+      if (result.kind === "error") expect(result.stderr).toContain("unclosed");
+    });
+  });
+
   describe("default args", () => {
     test("includes dotfiles but never .git", async () => {
       await put(".env");

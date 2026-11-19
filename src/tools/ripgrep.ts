@@ -7,6 +7,7 @@ export const RG_DEFAULT_ARGS = [
   "--glob=!.git",
   "--no-require-git",
   "--no-ignore-global",
+  "--no-messages",
 ] as const;
 
 export type RipgrepResult =
@@ -62,10 +63,11 @@ export async function runRipgrep(
   if (timedOut) {
     return { kind: "timeout" };
   }
-  if (exitCode === 1) {
+  const skippedUnreadable = exitCode === 2 && stderr === "";
+  if (exitCode === 1 || (skippedUnreadable && stdout === "")) {
     return { kind: "no_matches" };
   }
-  if (exitCode !== 0) {
+  if (exitCode !== 0 && !skippedUnreadable) {
     return { kind: "error", stderr };
   }
   return { kind: "ok", stdout };
