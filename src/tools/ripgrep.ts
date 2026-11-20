@@ -5,7 +5,6 @@ import path from "node:path";
 export const RG_DEFAULT_ARGS = [
   "--no-config",
   "--hidden",
-  "--glob=!.git",
   "--no-ignore-global",
   "--no-messages",
 ] as const;
@@ -47,7 +46,7 @@ export async function runRipgrep(
   timeoutMs = RG_TIMEOUT_MS,
 ): Promise<RipgrepResult> {
   const gitArgs = (await isInsideGitRepo(cwd)) ? [] : ["--no-require-git"];
-  const proc = Bun.spawn([rgPath, ...RG_DEFAULT_ARGS, ...gitArgs, ...args], {
+  const proc = Bun.spawn([rgPath, ...RG_DEFAULT_ARGS, ...gitArgs, ...args, "--glob=!.git"], {
     cwd,
     stdout: "pipe",
     stderr: "pipe",
