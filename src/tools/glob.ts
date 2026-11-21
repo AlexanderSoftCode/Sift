@@ -52,6 +52,7 @@ export function createGlobTool(rgPath: string) {
       "Matching is case-insensitive. " +
       "Respects .gitignore and skips .git; hidden files are included. " +
       "Results are capped; when truncated, narrow `pattern` or `path`. " +
+      "Use `grep` to search inside files. " +
       "Use this instead of running 'find' or 'ls -R' through bash.",
     args: GlobArgs,
     execute: (ws, args) => executeGlob(rgPath, ws, args),
