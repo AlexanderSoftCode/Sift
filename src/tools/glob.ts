@@ -4,6 +4,7 @@ import { access } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { ToolError } from "./errors";
+import { compileGlob } from "./glob-match";
 import { defineTool } from "./registry";
 import { RG_TIMEOUT_MS, runRipgrep } from "./ripgrep";
 import type { Workspace } from "./workspace";
@@ -105,7 +106,7 @@ export async function executeGlob(rgPath: string, ws: Workspace, args: GlobArgs)
     );
   }
 
-  const matches = compilePattern(args.pattern);
+  const matches = compileGlob(args.pattern);
   const listed = result.kind === "ok" ? result.stdout.split("\0") : [];
   const files = await newestFirst(
     abs,
@@ -116,15 +117,6 @@ export async function executeGlob(rgPath: string, ws: Workspace, args: GlobArgs)
     return `[no files match '${args.pattern}' in ${rel}]`;
   }
   return formatPaths(files, rel, args.limit ?? MAX_RESULTS);
-}
-
-function compilePattern(pattern: string): (file: string) => boolean {
-  if (pattern.endsWith("/")) {
-    return () => false;
-  }
-  const lower = pattern.toLowerCase();
-  const glob = new Bun.Glob(lower.includes("/") ? lower.replace(/^\/+/, "") : `**/${lower}`);
-  return (file) => glob.match(file.toLowerCase());
 }
 
 async function newestFirst(abs: string, files: string[]): Promise<string[]> {
