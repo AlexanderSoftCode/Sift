@@ -34,17 +34,13 @@ try {
     options: { target: { type: "string" } },
     strict: true,
   });
-  const target = parseTarget(
-    values.target ?? `${process.platform}-${process.arch}`,
-  );
+  const target = parseTarget(values.target ?? `${process.platform}-${process.arch}`);
   const { path, fetched } = await fetchRg(target);
   console.log(
     `${fetched ? "fetched" : "up to date"}: ripgrep ${RG_VERSION} (${target}) at ${path}`,
   );
 } catch (err) {
-  console.error(
-    `fetch-rg: ${err instanceof Error ? err.message : String(err)}`,
-  );
+  console.error(`fetch-rg: ${err instanceof Error ? err.message : String(err)}`);
   process.exit(1);
 }
 
@@ -56,9 +52,7 @@ function parseTarget(value: string): Target {
   return value as Target;
 }
 
-async function fetchRg(
-  target: Target,
-): Promise<{ path: string; fetched: boolean }> {
+async function fetchRg(target: Target): Promise<{ path: string; fetched: boolean }> {
   const { triple, sha256 } = TARGETS[target];
   const outDir = join(VENDOR_DIR, target);
   const binPath = join(outDir, "rg");
@@ -72,17 +66,13 @@ async function fetchRg(
   const url = `https://github.com/BurntSushi/ripgrep/releases/download/${RG_VERSION}/${name}.tar.gz`;
   const res = await fetch(url);
   if (!res.ok) {
-    throw new Error(
-      `download failed: ${res.status} ${res.statusText} (${url})`,
-    );
+    throw new Error(`download failed: ${res.status} ${res.statusText} (${url})`);
   }
   const archive = await res.bytes();
 
   const actual = new Bun.CryptoHasher("sha256").update(archive).digest("hex");
   if (actual !== sha256) {
-    throw new Error(
-      `checksum mismatch for ${name}.tar.gz: expected ${sha256}, got ${actual}`,
-    );
+    throw new Error(`checksum mismatch for ${name}.tar.gz: expected ${sha256}, got ${actual}`);
   }
 
   const work = await mkdtemp(join(tmpdir(), "sift-rg-"));
@@ -104,11 +94,7 @@ async function fetchRg(
   return { path: binPath, fetched: true };
 }
 
-async function isCurrent(
-  binPath: string,
-  stampPath: string,
-  sha256: string,
-): Promise<boolean> {
+async function isCurrent(binPath: string, stampPath: string, sha256: string): Promise<boolean> {
   const stamp = Bun.file(stampPath);
   if (!(await stamp.exists()) || !(await Bun.file(binPath).exists())) {
     return false;
