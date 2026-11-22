@@ -55,7 +55,7 @@ export function createGlobTool(rgPath: string) {
       "Use `grep` to search inside files. " +
       "Use this instead of running 'find' or 'ls -R' through bash.",
     args: GlobArgs,
-    execute: (ws, args) => executeGlob(rgPath, ws, args),
+    execute: (ctx, args) => executeGlob(rgPath, ctx.ws, args),
   });
 }
 

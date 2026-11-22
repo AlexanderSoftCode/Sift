@@ -1,8 +1,7 @@
 import type { Stats } from "node:fs";
 import { z } from "zod";
 import { ToolError } from "./errors";
-import { defineTool } from "./registry";
-import type { Workspace } from "./workspace";
+import { defineTool, type ToolContext } from "./registry";
 
 // Module-level constants & reusable decoder (zero per-call allocation)
 const DEFAULT_LIMIT = 2000;
@@ -20,7 +19,7 @@ export class ReadFileError extends ToolError {
 
 // Validates arguments a model sends back
 export const ReadFileArgs = z.object({
-  path: z.string(),
+  path: z.string().nonempty(),
 
   offset: z.number().int().gt(0).optional().describe("Line number to start reading (1-based)"),
 
@@ -45,8 +44,8 @@ export const readFileTool = defineTool({
   execute: executeReadFile,
 });
 
-export async function executeReadFile(ws: Workspace, args: ReadFileArgs): Promise<string> {
-  const { abs, rel } = await ws.resolve(args.path);
+export async function executeReadFile(ctx: ToolContext, args: ReadFileArgs): Promise<string> {
+  const { abs, rel } = await ctx.ws.resolve(args.path);
   const file = Bun.file(abs);
   let info: Stats;
   try {
@@ -87,6 +86,7 @@ export async function executeReadFile(ws: Workspace, args: ReadFileArgs): Promis
   }
   const text = UTF8_DECODER.decode(bytes);
   if (text === "") {
+    ctx.reads.record(abs, info);
     return "[empty file]";
   }
 
@@ -100,6 +100,7 @@ export async function executeReadFile(ws: Workspace, args: ReadFileArgs): Promis
       `read_file: offset ${offset} exceeds the ${lines.length} lines in ${rel}; use an offset from 1 to ${lines.length}`,
     );
   }
+  ctx.reads.record(abs, info);
   const start = offset - 1;
   const end = Math.min(start + limit, lines.length);
   const body = lines

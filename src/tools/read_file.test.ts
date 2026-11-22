@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { realpathSync } from "node:fs";
-import { mkdir, mkdtemp, rm, truncate } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, truncate } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { ToolDefinition } from "../provider/types";
 import { executeReadFile, ReadFileArgs, ReadFileError, readFileTool } from "./read_file";
+import { ReadTracker } from "./read_tracker";
+import type { ToolContext } from "./registry";
 import { Workspace, WorkspaceError } from "./workspace";
 
 describe("readFileTool definition", () => {
@@ -33,12 +35,17 @@ describe("readFileArgs argument parsing and validation", () => {
     });
     expect(missingPathWithOptionals.success).toBe(false);
   });
+
+  test("rejects an empty path", () => {
+    expect(ReadFileArgs.safeParse({ path: "" }).success).toBe(false);
+  });
 });
 
 describe("executeReadFile", () => {
   let tmp: string;
   let root: string;
   let ws: Workspace;
+  let ctx: ToolContext;
 
   beforeEach(async () => {
     // realpath because os.tmpdir() is itself a symlink on macOS (/var -> /private/var)
@@ -46,6 +53,7 @@ describe("executeReadFile", () => {
     root = path.join(tmp, "work");
     await mkdir(path.join(root, "src"), { recursive: true });
     ws = new Workspace(root);
+    ctx = { ws, reads: new ReadTracker() };
   });
 
   afterEach(async () => {
@@ -58,7 +66,7 @@ describe("executeReadFile", () => {
 
   async function rejection(args: ReadFileArgs): Promise<Error> {
     try {
-      await executeReadFile(ws, args);
+      await executeReadFile(ctx, args);
     } catch (err) {
       expect(err).toBeInstanceOf(Error);
       return err as Error;
@@ -77,51 +85,51 @@ describe("executeReadFile", () => {
   describe("output", () => {
     test("numbers each line, tab-separated", async () => {
       await write("a.txt", "alpha\nbeta");
-      expect(await executeReadFile(ws, { path: "a.txt" })).toBe("1\talpha\n2\tbeta");
+      expect(await executeReadFile(ctx, { path: "a.txt" })).toBe("1\talpha\n2\tbeta");
     });
 
     test("a trailing newline does not add a phantom line", async () => {
       await write("a.txt", "a\nb\n");
-      expect(await executeReadFile(ws, { path: "a.txt" })).toBe("1\ta\n2\tb");
+      expect(await executeReadFile(ctx, { path: "a.txt" })).toBe("1\ta\n2\tb");
     });
 
     test("only one trailing newline is stripped; a final blank line survives", async () => {
       await write("a.txt", "a\n\n");
-      expect(await executeReadFile(ws, { path: "a.txt" })).toBe("1\ta\n2\t");
+      expect(await executeReadFile(ctx, { path: "a.txt" })).toBe("1\ta\n2\t");
     });
 
     test("CRLF files read like LF files, with no stray \\r", async () => {
       await write("a.txt", "a\r\nb\r\n");
-      const out = await executeReadFile(ws, { path: "a.txt" });
+      const out = await executeReadFile(ctx, { path: "a.txt" });
       expect(out).toBe("1\ta\n2\tb");
       expect(out).not.toContain("\r");
     });
 
     test("a UTF-8 BOM is stripped from line 1", async () => {
       await write("a.txt", "\uFEFFhello\n");
-      expect(await executeReadFile(ws, { path: "a.txt" })).toBe("1\thello");
+      expect(await executeReadFile(ctx, { path: "a.txt" })).toBe("1\thello");
     });
 
     test("a 0-byte file returns [empty file]", async () => {
       await write("a.txt", "");
-      expect(await executeReadFile(ws, { path: "a.txt" })).toBe("[empty file]");
+      expect(await executeReadFile(ctx, { path: "a.txt" })).toBe("[empty file]");
     });
 
     test("a file holding only a newline is one blank line, not empty", async () => {
       await write("a.txt", "\n");
-      expect(await executeReadFile(ws, { path: "a.txt" })).toBe("1\t");
+      expect(await executeReadFile(ctx, { path: "a.txt" })).toBe("1\t");
     });
 
     test("reads nested paths relative to the root", async () => {
       await write("src/index.ts", "export {};\n");
-      expect(await executeReadFile(ws, { path: "src/index.ts" })).toBe("1\texport {};");
+      expect(await executeReadFile(ctx, { path: "src/index.ts" })).toBe("1\texport {};");
     });
   });
 
   describe("offset and limit", () => {
     test("returns the requested window with real line numbers", async () => {
       await write("a.txt", fileOfLines(10));
-      const out = await executeReadFile(ws, {
+      const out = await executeReadFile(ctx, {
         path: "a.txt",
         offset: 4,
         limit: 3,
@@ -131,19 +139,19 @@ describe("executeReadFile", () => {
 
     test("a window reaching exactly the last line has no truncation notice", async () => {
       await write("a.txt", fileOfLines(10));
-      expect(await executeReadFile(ws, { path: "a.txt", offset: 8, limit: 3 })).toBe(
+      expect(await executeReadFile(ctx, { path: "a.txt", offset: 8, limit: 3 })).toBe(
         numbered(8, 3),
       );
     });
 
     test("a limit past the end is clamped, with no notice", async () => {
       await write("a.txt", fileOfLines(3));
-      expect(await executeReadFile(ws, { path: "a.txt", limit: 50 })).toBe(numbered(1, 3));
+      expect(await executeReadFile(ctx, { path: "a.txt", limit: 50 })).toBe(numbered(1, 3));
     });
 
     test("offset equal to the last line returns just that line", async () => {
       await write("a.txt", fileOfLines(3));
-      expect(await executeReadFile(ws, { path: "a.txt", offset: 3 })).toBe(numbered(3, 1));
+      expect(await executeReadFile(ctx, { path: "a.txt", offset: 3 })).toBe(numbered(3, 1));
     });
 
     test("offset past the end rejects and states the valid range", async () => {
@@ -158,7 +166,7 @@ describe("executeReadFile", () => {
   describe("truncation", () => {
     test("stops at DEFAULT_LIMIT and gives the next offset", async () => {
       await write("a.txt", fileOfLines(2500));
-      const out = await executeReadFile(ws, { path: "a.txt" });
+      const out = await executeReadFile(ctx, { path: "a.txt" });
       const lines = out.split("\n");
       expect(lines).toHaveLength(2001);
       expect(lines[1999]).toBe("2000\tline 2000");
@@ -169,7 +177,7 @@ describe("executeReadFile", () => {
 
     test("a model-chosen limit also triggers the notice", async () => {
       await write("a.txt", fileOfLines(10));
-      const out = await executeReadFile(ws, {
+      const out = await executeReadFile(ctx, {
         path: "a.txt",
         offset: 2,
         limit: 3,
@@ -181,7 +189,7 @@ describe("executeReadFile", () => {
 
     test("following the notice's offset reads the rest without a notice", async () => {
       await write("a.txt", fileOfLines(2500));
-      expect(await executeReadFile(ws, { path: "a.txt", offset: 2001 })).toBe(numbered(2001, 500));
+      expect(await executeReadFile(ctx, { path: "a.txt", offset: 2001 })).toBe(numbered(2001, 500));
     });
   });
 
@@ -227,6 +235,52 @@ describe("executeReadFile", () => {
     test("messages never contain the absolute path", async () => {
       const errs = [await rejection({ path: "nope.txt" }), await rejection({ path: "src" })];
       for (const err of errs) expect(err.message).not.toContain(root);
+    });
+  });
+
+  describe("read tracking", () => {
+    async function stampOf(rel: string) {
+      return Bun.file(path.join(root, rel)).stat();
+    }
+
+    test("a full read records the file as current", async () => {
+      await write("a.txt", "one\ntwo\n");
+      await executeReadFile(ctx, { path: "a.txt" });
+      expect(ctx.reads.check(path.join(root, "a.txt"), await stampOf("a.txt"))).toBe("current");
+    });
+
+    test("a partial read counts as a read", async () => {
+      await write("a.txt", "one\ntwo\nthree\n");
+      await executeReadFile(ctx, { path: "a.txt", offset: 2, limit: 1 });
+      expect(ctx.reads.check(path.join(root, "a.txt"), await stampOf("a.txt"))).toBe("current");
+    });
+
+    test("an empty file read is recorded", async () => {
+      await write("a.txt", "");
+      await executeReadFile(ctx, { path: "a.txt" });
+      expect(ctx.reads.check(path.join(root, "a.txt"), await stampOf("a.txt"))).toBe("current");
+    });
+
+    test("a read through a symlink records the real path", async () => {
+      await write("real.txt", "x\n");
+      await symlink("real.txt", path.join(root, "link.txt"));
+      await executeReadFile(ctx, { path: "link.txt" });
+      expect(ctx.reads.check(path.join(root, "real.txt"), await stampOf("real.txt"))).toBe(
+        "current",
+      );
+    });
+
+    test("failed reads record nothing", async () => {
+      await write("a.bin", new Uint8Array([0x41, 0x00, 0x42]));
+      await write("a.txt", "one\n");
+      await rejection({ path: "a.bin" });
+      await rejection({ path: "a.txt", offset: 5 });
+      await rejection({ path: "missing.txt" });
+      expect(ctx.reads.check(path.join(root, "a.bin"), await stampOf("a.bin"))).toBe("unread");
+      expect(ctx.reads.check(path.join(root, "a.txt"), await stampOf("a.txt"))).toBe("unread");
+      expect(ctx.reads.check(path.join(root, "missing.txt"), { mtimeMs: 0, size: 0 })).toBe(
+        "unread",
+      );
     });
   });
 });
