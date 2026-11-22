@@ -98,7 +98,7 @@ describe("executeReadFile", () => {
     });
 
     test("a UTF-8 BOM is stripped from line 1", async () => {
-      await write("a.txt", "﻿hello\n");
+      await write("a.txt", "\uFEFFhello\n");
       expect(await executeReadFile(ws, { path: "a.txt" })).toBe("1\thello");
     });
 
