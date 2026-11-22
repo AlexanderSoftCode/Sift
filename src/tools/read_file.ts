@@ -19,7 +19,7 @@ export class ReadFileError extends ToolError {
 
 // Validates arguments a model sends back
 export const ReadFileArgs = z.object({
-  path: z.string().nonempty(),
+  path: z.string().min(1),
 
   offset: z.number().int().gt(0).optional().describe("Line number to start reading (1-based)"),
 
