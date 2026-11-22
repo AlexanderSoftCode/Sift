@@ -70,7 +70,7 @@ export function createGrepTool(rgPath: string) {
       "Results are capped; when truncated, narrow `pattern`, `path` or `glob`. " +
       "Use this instead of running 'grep' or 'rg' through bash.",
     args: GrepArgs,
-    execute: (ws, args) => executeGrep(rgPath, ws, args),
+    execute: (ctx, args) => executeGrep(rgPath, ctx.ws, args),
   });
 }
 

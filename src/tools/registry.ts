@@ -1,14 +1,19 @@
 import { z } from "zod";
 import type { ToolCall, ToolDefinition } from "../provider/types";
 import { ToolError } from "./errors";
+import type { ReadTracker } from "./read_tracker";
 import type { Workspace } from "./workspace";
 
+export interface ToolContext {
+  readonly ws: Workspace;
+  readonly reads: ReadTracker;
+}
 export interface Tool<A extends z.ZodType = z.ZodType> {
   readonly name: string;
   readonly definition: ToolDefinition;
   readonly args: A;
   // Method syntax: parameters are checked bivariantly, so Tool<typeof X> fits in Tool[].
-  execute(ws: Workspace, args: z.infer<A>): Promise<string>;
+  execute(ctx: ToolContext, args: z.infer<A>): Promise<string>;
 }
 
 export type DispatchError = "unknown_tool" | "invalid_args" | "tool_error";
@@ -20,14 +25,14 @@ export interface DispatchResult {
 
 export interface ToolRegistry {
   readonly definitions: readonly ToolDefinition[];
-  dispatch(ws: Workspace, call: ToolCall): Promise<DispatchResult>;
+  dispatch(ctx: ToolContext, call: ToolCall): Promise<DispatchResult>;
 }
 
 export function defineTool<A extends z.ZodType>(spec: {
   name: string;
   description: string;
   args: A;
-  execute: (ws: Workspace, args: z.infer<A>) => Promise<string>;
+  execute: (ctx: ToolContext, args: z.infer<A>) => Promise<string>;
 }): Tool<A> {
   return {
     name: spec.name,
@@ -56,7 +61,7 @@ export function createRegistry(tools: readonly Tool[]): ToolRegistry {
   return {
     definitions: tools.map((tool) => tool.definition),
 
-    async dispatch(ws, call) {
+    async dispatch(ctx, call) {
       const name = call.function.name;
       const tool = byName.get(name);
       if (!tool) {
@@ -86,7 +91,7 @@ export function createRegistry(tools: readonly Tool[]): ToolRegistry {
       }
 
       try {
-        return { content: await tool.execute(ws, parsed.data) };
+        return { content: await tool.execute(ctx, parsed.data) };
       } catch (err) {
         if (err instanceof ToolError) {
           return { content: `error: ${err.message}`, error: "tool_error" };
