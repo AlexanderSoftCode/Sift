@@ -5,7 +5,7 @@ import { z } from "zod";
 import { ToolError } from "./errors";
 import { defineTool, type ToolContext } from "./registry";
 
-const BOM = "﻿";
+const BOM = "\uFEFF";
 const ENCODER = new TextEncoder();
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true });
 
