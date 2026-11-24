@@ -57,11 +57,11 @@ describe("executeGlob", () => {
     await rm(tmp, { recursive: true, force: true });
   });
 
-  async function put(rel: string, ageSeconds = 0): Promise<void> {
+  async function put(rel: string, ageSeconds = 0, now = Date.now()): Promise<void> {
     const abs = path.join(root, rel);
     await mkdir(path.dirname(abs), { recursive: true });
     await writeFile(abs, "");
-    const mtime = new Date(Date.now() - ageSeconds * 1000);
+    const mtime = new Date(now - ageSeconds * 1000);
     await utimes(abs, mtime, mtime);
   }
 
@@ -146,9 +146,10 @@ describe("executeGlob", () => {
     });
 
     test("files with the same mtime are ordered by path", async () => {
-      await put("c.ts", 5);
-      await put("a.ts", 5);
-      await put("b.ts", 5);
+      const base = Date.now();
+      await put("c.ts", 5, base);
+      await put("a.ts", 5, base);
+      await put("b.ts", 5, base);
       expect(lines(await glob({ pattern: "*.ts" }))).toEqual(["a.ts", "b.ts", "c.ts"]);
     });
 
