@@ -23,6 +23,12 @@ describe("writeFileTool definition", () => {
     expect(writeFileTool.definition.function.parameters).toEqual(z.toJSONSchema(WriteFileArgs));
     expect(writeFileTool.args).toBe(WriteFileArgs);
   });
+
+  test("the description points targeted changes to edit_file", () => {
+    expect(writeFileTool.definition.function.description).toContain(
+      "Prefer edit_file for targeted changes to existing files.",
+    );
+  });
 });
 
 describe("WriteFileArgs", () => {
@@ -485,6 +491,22 @@ describe("executeWriteFile", () => {
         await chmod(abs("locked"), 0o755);
       }
     });
+
+    test.skipIf(isRoot)(
+      "a missing directory under a read-only directory is permission denied",
+      async () => {
+        await mkdir(abs("locked"));
+        await chmod(abs("locked"), 0o555);
+        try {
+          const err = await rejection("locked/sub/new.txt", "x\n");
+          expect(err).toBeInstanceOf(WriteFileError);
+          expect(err.message).toBe("write_file: permission denied: locked/sub/new.txt");
+        } finally {
+          await chmod(abs("locked"), 0o755);
+        }
+        expect(() => statSync(abs("locked/sub"))).toThrow();
+      },
+    );
 
     test("messages never contain the absolute path", async () => {
       await put("a.txt", "x\n");
