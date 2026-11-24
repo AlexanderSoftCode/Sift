@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { ToolError } from "./errors";
 import { defineTool, type ToolContext } from "./registry";
-import { statIfExists, decodeUtf8, hasBom, BOM, writeText } from "./text_file";
+import { BOM, decodeUtf8, hasBom, statIfExists, writeText } from "./text_file";
 
 const ENCODER = new TextEncoder();
 const MAX_LISTED_LINES = 10;
 const MAX_HINT_LINES = 12;
-const MAX_HINT_WIDTH = 200;
-const MIN_APPLIED_LENGTH = 20;
+const MAX_HINT_LINE_CHARS = 200;
+const MIN_APPLIED_CHARS = 20;
 const VOTES = /[\p{L}\p{N}]/u;
 
 export class EditFileError extends ToolError {
@@ -17,22 +17,28 @@ export class EditFileError extends ToolError {
   }
 }
 
-export type Replacement = { index: number; length: number; text: string };
 export const EditFileArgs = z.object({
   path: z.string().min(1),
-  old_string: z.string().min(1),
-  new_string: z.string(),
+  old_string: z
+    .string()
+    .min(1)
+    .describe("Exact text to replace, as read_file shows it but without its line-number prefixes"),
+  new_string: z.string().describe("Replacement text; empty deletes old_string"),
 });
 
 export type EditFileArgs = z.infer<typeof EditFileArgs>;
 
+export type Replacement = { index: number; length: number; text: string };
+
 export const editFileTool = defineTool({
   name: "edit_file",
   description:
-    "Replace one exact occurrence of old_string in a file with new_string. " +
-    "old_string must match exactly once, including whitespace and indentation; otherwise the file is left unchanged and the error says why. " +
+    "Replace one exact occurrence of old_string with new_string in an existing file. " +
+    "old_string must match exactly once, including whitespace and indentation; add surrounding lines to make it unique. " +
+    "Otherwise the file is left unchanged and the error says why. " +
     "Copy old_string from read_file output without the line-number prefix (the number and the tab). " +
     "Editing needs a read_file of that file earlier in the session and fails if the file changed since. " +
+    "Use write_file to create files. " +
     "Use this instead of running 'sed' or 'perl' through bash. " +
     "Paths are relative to the working directory and cannot venture outside it.",
   args: EditFileArgs,
@@ -41,17 +47,14 @@ export const editFileTool = defineTool({
 
 export async function executeEditFile(ctx: ToolContext, args: EditFileArgs): Promise<string> {
   const { abs, rel } = await ctx.ws.resolve(args.path);
-
   const oldLf = toLf(args.old_string);
   const newLf = toLf(args.new_string);
-
   if (oldLf === newLf) {
     throw new EditFileError("edit_file: old_string and new_string are the same; nothing to change");
   }
 
   const file = Bun.file(abs);
   const info = await statIfExists(file);
-
   if (!info) {
     throw new EditFileError(`edit_file: ${rel} does not exist; use write_file to create it`);
   }
@@ -69,10 +72,10 @@ export async function executeEditFile(ctx: ToolContext, args: EditFileArgs): Pro
       `edit_file: ${rel} changed since it was last read; read it again before editing it`,
     );
   }
+
   const bytes = await file.bytes();
   const original = decodeUtf8(bytes, rel, "edit_file", EditFileError);
   const view = toLf(original);
-
   const matches = findOccurrences(view, oldLf);
   const start = matches[0];
   if (start === undefined) {
@@ -81,33 +84,49 @@ export async function executeEditFile(ctx: ToolContext, args: EditFileArgs): Pro
   if (matches.length > 1) {
     throw new EditFileError(multipleMatchesMessage(rel, view, matches));
   }
+
   const updated = applyReplacements(original, [
     { index: start, length: oldLf.length, text: newLf },
   ]);
-
-  const withBOM = hasBom(bytes) ? BOM + updated : updated;
-  const encoded = ENCODER.encode(withBOM);
+  const encoded = ENCODER.encode(hasBom(bytes) ? BOM + updated : updated);
   await writeText(ctx, abs, rel, encoded, "edit_file", EditFileError);
-  const line = view.slice(0, start).split("\n").length;
-  return `edited ${rel} (line ${line})`;
+  return `edited ${rel} (line ${lineAt(view, start)})`;
 }
 
 export function findOccurrences(haystack: string, needle: string): number[] {
   const starts: number[] = [];
-  if (needle === "") {
-    return starts;
-  }
-  let instance = haystack.indexOf(needle);
-  while (instance !== -1) {
-    starts.push(instance);
-    instance = haystack.indexOf(needle, instance + 1);
+  if (needle === "") return starts;
+  for (let i = haystack.indexOf(needle); i !== -1; i = haystack.indexOf(needle, i + 1)) {
+    starts.push(i);
   }
   return starts;
 }
 
-function toLf(s: string): string {
-  return s.replace(/\r\n/g, "\n");
+// Replacements must be sorted by index and must not overlap.
+export function applyReplacements(original: string, replacements: readonly Replacement[]): string {
+  let crlfBefore = 0;
+  let nextCrlf = original.indexOf("\r\n");
+  const toOriginal = (viewIndex: number): number => {
+    while (nextCrlf !== -1 && nextCrlf - crlfBefore < viewIndex) {
+      crlfBefore++;
+      nextCrlf = original.indexOf("\r\n", nextCrlf + 2);
+    }
+    return viewIndex + crlfBefore;
+  };
+
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const r of replacements) {
+    const start = toOriginal(r.index);
+    parts.push(original.slice(cursor, start));
+    const ending = lineEndingAt(original, start);
+    parts.push(ending === "\n" ? r.text : r.text.replaceAll("\n", ending));
+    cursor = toOriginal(r.index + r.length);
+  }
+  parts.push(original.slice(cursor));
+  return parts.join("");
 }
+
 function lineEndingAt(original: string, start: number): "\n" | "\r\n" {
   let nl = original.indexOf("\n", start);
   if (nl === -1) {
@@ -119,38 +138,16 @@ function lineEndingAt(original: string, start: number): "\n" | "\r\n" {
   return original[nl - 1] === "\r" ? "\r\n" : "\n";
 }
 
-export function applyReplacements(original: string, replacements: Replacement[]): string {
-  let cursor = 0;
-  let result = "";
-  for (const r of replacements) {
-    const start = toOriginal(original, r.index);
-    const end = toOriginal(original, r.index + r.length);
-    const ending = lineEndingAt(original, start);
-
-    result += original.slice(cursor, start) + r.text.replaceAll("\n", ending);
-    cursor = end;
-  }
-  return result + original.slice(cursor);
+function toLf(s: string): string {
+  return s.replaceAll("\r\n", "\n");
 }
 
-function toOriginal(original: string, viewIndex: number): number {
-  let v = 0;
-  for (let o = 0; o < original.length; o++) {
-    if (v === viewIndex) {
-      return o;
-    }
-    if (original[o] === "\r" && original[o + 1] === "\n") {
-      continue;
-    }
-    v += 1;
+function lineAt(view: string, index: number): number {
+  let line = 1;
+  for (let i = view.indexOf("\n"); i !== -1 && i < index; i = view.indexOf("\n", i + 1)) {
+    line++;
   }
-  return original.length;
-}
-
-function splitLines(s: string): string[] {
-  const lines = s.split("\n");
-  if (lines.length > 1 && lines.at(-1) === "") lines.pop();
-  return lines;
+  return line;
 }
 
 function normalize(line: string): string {
@@ -167,53 +164,83 @@ function multipleMatchesMessage(rel: string, view: string, matches: number[]): s
   }
   const listed = lines.slice(0, MAX_LISTED_LINES).join(", ");
   const more = lines.length > MAX_LISTED_LINES ? ", …" : "";
-  return `edit_file: old_string matches ${matches.length} times in ${rel} (lines ${listed}${more}); add surrounding lines to make it unique`;
+  return (
+    `edit_file: old_string matches ${matches.length} times in ${rel} (lines ${listed}${more}); ` +
+    "add surrounding lines to make it unique"
+  );
 }
 
 function notFoundMessage(rel: string, view: string, oldLf: string, newLf: string): string {
   const base = `edit_file: old_string not found in ${rel}; it must match exactly, including whitespace and indentation`;
-  const oldLines = splitLines(oldLf);
-  if (oldLines.every((l) => /^\d+\t/.test(l))) {
+  if (hasLinePrefixes(oldLf)) {
     return `${base}; remove the line-number prefixes read_file adds (like "12\\t")`;
   }
-  if (newLf.trim().length >= MIN_APPLIED_LENGTH && view.includes(newLf)) {
+  if (newLf.trim().length >= MIN_APPLIED_CHARS && view.includes(newLf)) {
     return `${base}; new_string is already in the file, so this edit may already be applied`;
   }
-  const closest = closestLines(view, oldLines);
+  const closest = closestLines(view, oldLf);
   return closest === ""
     ? `${base}; read it again with read_file`
     : `${base}; read it again with read_file. Closest lines:\n${closest}`;
 }
 
-function closestLines(view: string, oldLines: string[]): string {
-  const fileLines = splitLines(view);
+function hasLinePrefixes(oldLf: string): boolean {
+  const lines = oldLf.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  return lines.length > 0 && lines.every((line) => /^\d+\t/.test(line));
+}
+
+function closestLines(view: string, oldLf: string): string {
+  const fileLines = view.split("\n");
   const have = fileLines.map(normalize);
-  const want = oldLines.map(normalize);
-  const votes = want.map((l) => VOTES.test(l));
-  const voters = votes.filter(Boolean).length;
-  if (voters === 0) return "";
+  const want = oldLf.split("\n").map(normalize);
 
-  let best = { agree: 0, first: -1, last: -1 };
-  for (let s = 0; s < have.length; s++) {
-    let agree = 0;
-    let first = -1;
-    let last = -1;
-    for (let i = 0; i < want.length && s + i < have.length; i++) {
-      if (have[s + i] !== want[i]) continue;
-      if (first === -1) first = s + i;
-      last = s + i;
-      if (votes[i]) agree++;
+  const positions = new Map<string, number[]>();
+  have.forEach((k, i) => {
+    if (!VOTES.test(k)) return;
+    const found = positions.get(k);
+    if (found) found.push(i);
+    else positions.set(k, [i]);
+  });
+
+  const tally = new Map<number, number>();
+  let voters = 0;
+  want.forEach((k, offset) => {
+    if (!VOTES.test(k)) return;
+    voters++;
+    for (const i of positions.get(k) ?? []) {
+      tally.set(i - offset, (tally.get(i - offset) ?? 0) + 1);
     }
-    if (agree > best.agree) best = { agree, first, last };
-  }
-  if (best.agree === 0 || best.agree * 2 < voters) return "";
+  });
 
-  const end = Math.min(best.last + 1, best.first + MAX_HINT_LINES);
+  let shift = 0;
+  let agree = 0;
+  for (const [s, c] of tally) {
+    if (c > agree || (c === agree && s < shift)) {
+      shift = s;
+      agree = c;
+    }
+  }
+  if (agree === 0 || agree * 2 < voters) return "";
+
+  let first: number | undefined;
+  let last = -1;
+  want.forEach((k, offset) => {
+    const i = shift + offset;
+    if (k === "" || i < 0 || i >= have.length || have[i] !== k) return;
+    first ??= i;
+    last = i;
+  });
+  if (first === undefined) return "";
+
+  const from = first;
+  const to = Math.min(last + 1, from + MAX_HINT_LINES);
   return fileLines
-    .slice(best.first, end)
+    .slice(from, to)
     .map((line, i) => {
-      const shown = line.length > MAX_HINT_WIDTH ? `${line.slice(0, MAX_HINT_WIDTH)}…` : line;
-      return `${best.first + i + 1}\t${shown}`;
+      const shown =
+        line.length > MAX_HINT_LINE_CHARS ? `${line.slice(0, MAX_HINT_LINE_CHARS)}…` : line;
+      return `${from + i + 1}\t${shown}`;
     })
     .join("\n");
 }
