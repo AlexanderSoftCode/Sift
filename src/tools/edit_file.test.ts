@@ -476,6 +476,17 @@ describe("executeEditFile", () => {
       await edit("a.txt", "y = 1", "y = 2");
       expect(await contentOf("a.txt")).toBe("x = 1\ny = 2\n");
     });
+
+    test("many matches are listed without slowing down", async () => {
+      await prepared("a.txt", "x\n".repeat(200_000));
+      await refused(
+        "a.txt",
+        "x",
+        "z",
+        "edit_file: old_string matches 200000 times in a.txt (lines 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, …); " +
+          "add surrounding lines to make it unique",
+      );
+    });
   });
 
   describe("replacement is literal", () => {
@@ -923,6 +934,16 @@ describe("executeEditFile", () => {
         "beta  two",
         "x",
         `${notFound("a.txt")}; read it again with read_file. Closest lines:\n2\tbeta two`,
+      );
+    });
+
+    test("the closest lines can start at line 1 when old_string adds lines before them", async () => {
+      await prepared("a.txt", "alpha one\nbeta two\n");
+      await refused(
+        "a.txt",
+        "zzz\nyyy\nalpha  one\nbeta  two",
+        "x",
+        `${notFound("a.txt")}; read it again with read_file. Closest lines:\n1\talpha one\n2\tbeta two`,
       );
     });
 
