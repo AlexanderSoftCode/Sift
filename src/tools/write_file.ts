@@ -1,13 +1,11 @@
-import type { Stats } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { ToolError } from "./errors";
 import { defineTool, type ToolContext } from "./registry";
+import { BOM, decodeUtf8, hasBom, mapWriteError, statIfExists, writeText } from "./text_file";
 
-const BOM = "\uFEFF";
 const ENCODER = new TextEncoder();
-const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true });
 
 export class WriteFileError extends ToolError {
   constructor(message: string, options?: ErrorOptions) {
@@ -27,6 +25,7 @@ export const writeFileTool = defineTool({
   name: "write_file",
   description:
     "Create a file, or replace the whole content of an existing one. " +
+    "Prefer edit_file for targeted changes to existing files. " +
     "Overwriting needs a read_file of that file earlier in the session and fails if the file changed since. " +
     "Missing parent directories are created. " +
     "Use this instead of shell redirection (`>`, `cat <<EOF`) through bash. " +
@@ -38,13 +37,7 @@ export const writeFileTool = defineTool({
 export async function executeWriteFile(ctx: ToolContext, args: WriteFileArgs): Promise<string> {
   const { abs, rel } = await ctx.ws.resolve(args.path);
   const file = Bun.file(abs);
-
-  let info: Stats | undefined;
-  try {
-    info = await file.stat();
-  } catch (err: unknown) {
-    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
-  }
+  const info = await statIfExists(file);
 
   let bytes: Uint8Array;
   if (info) {
@@ -64,15 +57,7 @@ export async function executeWriteFile(ctx: ToolContext, args: WriteFileArgs): P
     }
 
     const old = await file.bytes();
-    let oldText: string;
-    try {
-      oldText = STRICT_UTF8.decode(old);
-    } catch (err: unknown) {
-      throw new WriteFileError(`write_file: ${rel} is not valid UTF-8; use bash to change it`, {
-        cause: err,
-      });
-    }
-
+    const oldText = decodeUtf8(old, rel, "write_file", WriteFileError);
     bytes = ENCODER.encode(matchExisting(args.content, old, oldText));
     if (Bun.deepEquals(bytes, old)) {
       return `[no changes: ${rel} already has this content]`;
@@ -82,22 +67,14 @@ export async function executeWriteFile(ctx: ToolContext, args: WriteFileArgs): P
   }
 
   let created: string | undefined;
-  try {
-    if (!info) {
+  if (!info) {
+    try {
       created = await mkdir(path.dirname(abs), { recursive: true });
+    } catch (err: unknown) {
+      mapWriteError(err, rel, "write_file", WriteFileError);
     }
-    await Bun.write(abs, bytes);
-  } catch (err: unknown) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    if (code === "EACCES" || code === "EPERM") {
-      throw new WriteFileError(`write_file: permission denied: ${rel}`, { cause: err });
-    }
-    if (code === "EROFS") {
-      throw new WriteFileError(`write_file: ${rel} is on a read-only file system`, { cause: err });
-    }
-    throw err;
   }
-  ctx.reads.record(abs, await file.stat());
+  await writeText(ctx, abs, rel, bytes, "write_file", WriteFileError);
 
   const note = created ? `\n[created directory ${path.dirname(rel)}]` : "";
   return `${info ? "overwrote" : "created"} ${rel} (${countLines(args.content)} lines)${note}`;
@@ -108,7 +85,7 @@ function matchExisting(content: string, old: Uint8Array, oldText: string): strin
   if (isAllCrlf(oldText)) {
     text = text.replace(/\r?\n/g, "\r\n");
   }
-  if (old[0] === 0xef && old[1] === 0xbb && old[2] === 0xbf) {
+  if (hasBom(old)) {
     text = BOM + (text.startsWith(BOM) ? text.slice(1) : text);
   }
   return text;
