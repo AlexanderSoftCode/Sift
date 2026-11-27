@@ -3,7 +3,15 @@ import path from "node:path";
 import { z } from "zod";
 import { ToolError } from "./errors";
 import { defineTool, type ToolContext } from "./registry";
-import { BOM, decodeUtf8, hasBom, mapWriteError, statIfExists, writeText } from "./text_file";
+import {
+  BOM,
+  decodeUtf8,
+  hasBom,
+  mapWriteError,
+  readBytes,
+  statIfExists,
+  writeText,
+} from "./text_file";
 
 const ENCODER = new TextEncoder();
 
@@ -56,7 +64,7 @@ export async function executeWriteFile(ctx: ToolContext, args: WriteFileArgs): P
       );
     }
 
-    const old = await file.bytes();
+    const old = await readBytes(file, rel, "write_file", WriteFileError);
     const oldText = decodeUtf8(old, rel, "write_file", WriteFileError);
     bytes = ENCODER.encode(matchExisting(args.content, old, oldText));
     if (Bun.deepEquals(bytes, old)) {

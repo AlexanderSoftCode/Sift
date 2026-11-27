@@ -20,7 +20,8 @@ describe("glob tool definition", () => {
   });
 
   test("the advertised JSON schema comes from the same args schema dispatch validates", () => {
-    expect(tool.definition.function.parameters).toEqual(z.toJSONSchema(GlobArgs));
+    const { $schema: _, ...schema } = z.toJSONSchema(GlobArgs);
+    expect(tool.definition.function.parameters).toEqual(schema);
     expect(tool.args).toBe(GlobArgs);
   });
 });

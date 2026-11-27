@@ -33,6 +33,23 @@ export function decodeUtf8(
   }
 }
 
+export async function readBytes(
+  file: Bun.BunFile,
+  rel: string,
+  tool: string,
+  Err: ToolErrorClass,
+): Promise<Uint8Array> {
+  try {
+    return await file.bytes();
+  } catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === "EACCES" || code === "EPERM") {
+      throw new Err(`${tool}: permission denied: ${rel}`, { cause: err });
+    }
+    throw err;
+  }
+}
+
 export function mapWriteError(err: unknown, rel: string, tool: string, Err: ToolErrorClass): never {
   const code = (err as NodeJS.ErrnoException)?.code;
   if (code === "EACCES" || code === "EPERM") {

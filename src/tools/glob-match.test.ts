@@ -22,6 +22,7 @@ const FILES = [
   "dir.ts/inner.md",
   "weird name.ts",
   "a-b_c.d.e",
+  "café.ts",
 ];
 
 const GLOBS = [
@@ -49,6 +50,8 @@ const GLOBS = [
   "dir.ts/*",
   "*.d.e",
   "*.{ts",
+  "CAFÉ.ts",
+  "*É.TS",
 ];
 
 describe("typePrefilter", () => {

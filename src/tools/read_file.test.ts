@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { realpathSync } from "node:fs";
-import { mkdir, mkdtemp, rm, symlink, truncate } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink, truncate } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
@@ -10,13 +10,16 @@ import { ReadTracker } from "./read_tracker";
 import type { ToolContext } from "./registry";
 import { Workspace, WorkspaceError } from "./workspace";
 
+const isRoot = process.getuid?.() === 0;
+
 describe("readFileTool definition", () => {
   test("satisfies canonical ToolDefinition envelope schema", () => {
     expect(() => ToolDefinition.parse(readFileTool.definition)).not.toThrow();
   });
 
   test("the advertised JSON schema comes from the same args schema dispatch validates", () => {
-    expect(readFileTool.definition.function.parameters).toEqual(z.toJSONSchema(ReadFileArgs));
+    const { $schema: _, ...schema } = z.toJSONSchema(ReadFileArgs);
+    expect(readFileTool.definition.function.parameters).toEqual(schema);
     expect(readFileTool.args).toBe(ReadFileArgs);
   });
 });
@@ -204,7 +207,22 @@ describe("executeReadFile", () => {
     test("a directory rejects with ReadFileError", async () => {
       const err = await rejection({ path: "src" });
       expect(err).toBeInstanceOf(ReadFileError);
-      expect(err.message).toContain("is not a file");
+      expect(err.message).toBe("read_file: src is not a file; use glob to list files");
+    });
+
+    test.skipIf(isRoot)("an unreadable file is permission denied", async () => {
+      await write("locked.txt", "secret\n");
+      await chmod(path.join(root, "locked.txt"), 0o000);
+      const err = await rejection({ path: "locked.txt" });
+      expect(err).toBeInstanceOf(ReadFileError);
+      expect(err.message).toBe("read_file: permission denied: locked.txt");
+      expect((err.cause as NodeJS.ErrnoException).code).toBe("EACCES");
+      expect(
+        ctx.reads.check(
+          path.join(root, "locked.txt"),
+          await Bun.file(path.join(root, "locked.txt")).stat(),
+        ),
+      ).toBe("unread");
     });
 
     test("a NUL byte in the first chunk marks the file as binary", async () => {

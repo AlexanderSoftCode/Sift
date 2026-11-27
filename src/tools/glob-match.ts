@@ -12,7 +12,7 @@ export function compileGlob(pattern: string): (file: string) => boolean {
 // the last segment is case-folded into character classes. compileGlob still decides.
 export function typePrefilter(pattern: string): string[] {
   const name = pattern.split("/").at(-1) ?? "";
-  if (!name || name === "**" || /[:[\\]/.test(name)) return [];
+  if (!name || name === "**" || /[:[\\]/.test(name) || /[^ -~]/.test(name)) return [];
   if (/\{[^}]*\//.test(pattern) || name.split("{").length !== name.split("}").length) return [];
   const folded = name.replace(/[a-z]/gi, (c) => `[${c.toLowerCase()}${c.toUpperCase()}]`);
   return [`--type-add=sift:${folded}`, "--type=sift"];

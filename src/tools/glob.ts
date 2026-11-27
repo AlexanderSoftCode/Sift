@@ -35,7 +35,7 @@ export const GlobArgs = z.object({
   limit: z
     .number()
     .int()
-    .gt(0)
+    .min(1)
     .max(MAX_RESULTS)
     .optional()
     .describe(`Maximum entries returned (default and max ${MAX_RESULTS})`),
