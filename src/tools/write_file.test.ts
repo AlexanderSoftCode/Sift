@@ -20,7 +20,8 @@ describe("writeFileTool definition", () => {
   });
 
   test("the advertised JSON schema comes from the same args schema dispatch validates", () => {
-    expect(writeFileTool.definition.function.parameters).toEqual(z.toJSONSchema(WriteFileArgs));
+    const { $schema: _, ...schema } = z.toJSONSchema(WriteFileArgs);
+    expect(writeFileTool.definition.function.parameters).toEqual(schema);
     expect(writeFileTool.args).toBe(WriteFileArgs);
   });
 
@@ -478,6 +479,17 @@ describe("executeWriteFile", () => {
       expect(err).toBeInstanceOf(WriteFileError);
       expect(err.message).toBe("write_file: permission denied: ro.txt");
       expect(await Bun.file(abs("ro.txt")).text()).toBe("keep\n");
+    });
+
+    test.skipIf(isRoot)("a file made unreadable after its read is permission denied", async () => {
+      await put("locked.txt", "keep\n");
+      await read("locked.txt");
+      await chmod(abs("locked.txt"), 0o000);
+      const err = await rejection("locked.txt", "x\n");
+      expect(err).toBeInstanceOf(WriteFileError);
+      expect(err.message).toBe("write_file: permission denied: locked.txt");
+      await chmod(abs("locked.txt"), 0o644);
+      expect(await Bun.file(abs("locked.txt")).text()).toBe("keep\n");
     });
 
     test.skipIf(isRoot)("a new file in a read-only directory is permission denied", async () => {

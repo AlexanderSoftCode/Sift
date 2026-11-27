@@ -34,6 +34,7 @@ export function defineTool<A extends z.ZodType>(spec: {
   args: A;
   execute: (ctx: ToolContext, args: z.infer<A>) => Promise<string>;
 }): Tool<A> {
+  const { $schema: _, ...parameters } = z.toJSONSchema(spec.args);
   return {
     name: spec.name,
     args: spec.args,
@@ -43,7 +44,7 @@ export function defineTool<A extends z.ZodType>(spec: {
       function: {
         name: spec.name,
         description: spec.description,
-        parameters: z.toJSONSchema(spec.args),
+        parameters,
       },
     },
   };

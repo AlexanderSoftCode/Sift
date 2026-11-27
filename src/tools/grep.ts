@@ -65,7 +65,8 @@ export function createGrepTool(rgPath: string) {
       "Search file contents with a regular expression. " +
       "Paths are relative to the working directory and sorted by path. " +
       "Glob matching is case-insensitive. " +
-      "Respects .gitignore and skips .git and binary files; hidden files are included. " +
+      "Directory searches respect .gitignore and skip .git and binary files; hidden files are included. " +
+      "A file named in `path` is always searched. " +
       `Long lines are cut at ${MAX_COLUMNS} characters. ` +
       "Results are capped; when truncated, narrow `pattern`, `path` or `glob`. " +
       "Use this instead of running 'grep' or 'rg' through bash.",
@@ -104,6 +105,9 @@ export async function executeGrep(rgPath: string, ws: Workspace, args: GrepArgs)
   }
 
   const isDir = info.isDirectory();
+  if (!isDir && !info.isFile()) {
+    throw new GrepError(`grep: ${rel} is not a file or directory`);
+  }
   if (args.glob !== undefined && !isDir) {
     throw new GrepError(`grep: glob only applies to a directory, but ${rel} is a file; drop glob`);
   }

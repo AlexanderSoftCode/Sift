@@ -33,7 +33,8 @@ describe("editFileTool definition", () => {
   });
 
   test("the advertised JSON schema comes from the same args schema dispatch validates", () => {
-    expect(editFileTool.definition.function.parameters).toEqual(z.toJSONSchema(EditFileArgs));
+    const { $schema: _, ...schema } = z.toJSONSchema(EditFileArgs);
+    expect(editFileTool.definition.function.parameters).toEqual(schema);
     expect(editFileTool.args).toBe(EditFileArgs);
   });
 
@@ -703,6 +704,17 @@ describe("executeEditFile", () => {
       await read("ro.txt");
       await refused("ro.txt", "keep", "x", "edit_file: permission denied: ro.txt");
     });
+
+    test.skipIf(isRoot)("a file made unreadable after its read is permission denied", async () => {
+      await put("locked.txt", "keep\n");
+      await read("locked.txt");
+      await chmod(abs("locked.txt"), 0o000);
+      const err = await rejection("locked.txt", "keep", "x");
+      expect(err).toBeInstanceOf(EditFileError);
+      expect(err.message).toBe("edit_file: permission denied: locked.txt");
+      await chmod(abs("locked.txt"), 0o644);
+      expect(await contentOf("locked.txt")).toBe("keep\n");
+    });
   });
 
   describe("workspace confinement", () => {
@@ -962,13 +974,14 @@ describe("executeEditFile", () => {
       );
     });
 
-    test("the applied hint wins over the closest lines", async () => {
+    test("the applied hint comes with the closest lines", async () => {
       await prepared("a.txt", "const answer = computeAnswer();\n");
       await refused(
         "a.txt",
         "const  answer = computeAnswer();",
         "const answer = computeAnswer();",
-        `${notFound("a.txt")}; new_string is already in the file, so this edit may already be applied`,
+        `${notFound("a.txt")}; new_string is already in the file, so this edit may already be applied. ` +
+          "Closest lines:\n1\tconst answer = computeAnswer();",
       );
     });
   });

@@ -20,7 +20,8 @@ describe("grep tool definition", () => {
   });
 
   test("the advertised JSON schema comes from the same args schema dispatch validates", () => {
-    expect(tool.definition.function.parameters).toEqual(z.toJSONSchema(GrepArgs));
+    const { $schema: _, ...schema } = z.toJSONSchema(GrepArgs);
+    expect(tool.definition.function.parameters).toEqual(schema);
     expect(tool.args).toBe(GrepArgs);
   });
 });
@@ -360,6 +361,20 @@ describe("executeGrep", () => {
           "[no matches for 'foo' in bin.dat]",
         );
       }
+    });
+
+    test("a gitignored file named as path is still searched", async () => {
+      await writeFile(path.join(root, ".gitignore"), "secret.env\n");
+      await put("secret.env");
+      expect(await grep({ pattern: "foo", path: "secret.env" })).toBe("secret.env");
+      expect(await grep({ pattern: "foo" })).not.toContain("secret.env");
+    });
+
+    test("a FIFO is neither a file nor a directory", async () => {
+      Bun.spawnSync(["mkfifo", path.join(root, "pipe")]);
+      const err = await rejection({ pattern: "foo", path: "pipe" });
+      expect(err).toBeInstanceOf(GrepError);
+      expect(err.message).toBe("grep: pipe is not a file or directory");
     });
 
     test("a glob with a file path is an error, even one that would match", async () => {

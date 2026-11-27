@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ToolError } from "./errors";
 import { defineTool, type ToolContext } from "./registry";
-import { BOM, decodeUtf8, hasBom, statIfExists, writeText } from "./text_file";
+import { BOM, decodeUtf8, hasBom, readBytes, statIfExists, writeText } from "./text_file";
 
 const ENCODER = new TextEncoder();
 const MAX_LISTED_LINES = 10;
@@ -73,7 +73,7 @@ export async function executeEditFile(ctx: ToolContext, args: EditFileArgs): Pro
     );
   }
 
-  const bytes = await file.bytes();
+  const bytes = await readBytes(file, rel, "edit_file", EditFileError);
   const original = decodeUtf8(bytes, rel, "edit_file", EditFileError);
   const view = toLf(original);
   const matches = findOccurrences(view, oldLf);
@@ -175,13 +175,12 @@ function notFoundMessage(rel: string, view: string, oldLf: string, newLf: string
   if (hasLinePrefixes(oldLf)) {
     return `${base}; remove the line-number prefixes read_file adds (like "12\\t")`;
   }
-  if (newLf.trim().length >= MIN_APPLIED_CHARS && view.includes(newLf)) {
-    return `${base}; new_string is already in the file, so this edit may already be applied`;
-  }
   const closest = closestLines(view, oldLf);
-  return closest === ""
-    ? `${base}; read it again with read_file`
-    : `${base}; read it again with read_file. Closest lines:\n${closest}`;
+  const hint =
+    newLf.trim().length >= MIN_APPLIED_CHARS && view.includes(newLf)
+      ? "new_string is already in the file, so this edit may already be applied"
+      : "read it again with read_file";
+  return closest === "" ? `${base}; ${hint}` : `${base}; ${hint}. Closest lines:\n${closest}`;
 }
 
 function hasLinePrefixes(oldLf: string): boolean {

@@ -2,6 +2,7 @@ import type { Stats } from "node:fs";
 import { z } from "zod";
 import { ToolError } from "./errors";
 import { defineTool, type ToolContext } from "./registry";
+import { readBytes } from "./text_file";
 
 // Module-level constants & reusable decoder (zero per-call allocation)
 const DEFAULT_LIMIT = 2000;
@@ -21,12 +22,12 @@ export class ReadFileError extends ToolError {
 export const ReadFileArgs = z.object({
   path: z.string().min(1),
 
-  offset: z.number().int().gt(0).optional().describe("Line number to start reading (1-based)"),
+  offset: z.number().int().min(1).optional().describe("Line number to start reading (1-based)"),
 
   limit: z
     .number()
     .int()
-    .gt(0)
+    .min(1)
     .optional()
     .describe("Maximum number of lines to read (e.g., offset 1 and limit 10 returns lines 1-10)"),
 });
@@ -51,14 +52,8 @@ export async function executeReadFile(ctx: ToolContext, args: ReadFileArgs): Pro
   try {
     info = await file.stat();
   } catch (err: unknown) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    if (code === "ENOENT") {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
       throw new ReadFileError(`read_file: file not found: ${rel}`, {
-        cause: err,
-      });
-    }
-    if (code === "EACCES") {
-      throw new ReadFileError(`read_file: permission denied: ${rel}`, {
         cause: err,
       });
     }
@@ -66,7 +61,7 @@ export async function executeReadFile(ctx: ToolContext, args: ReadFileArgs): Pro
   }
 
   if (!info.isFile()) {
-    throw new ReadFileError(`read_file: ${rel} is not a file; use bash \`ls\` to list directories`);
+    throw new ReadFileError(`read_file: ${rel} is not a file; use glob to list files`);
   }
 
   if (info.size > MAX_FILE_BYTES) {
@@ -77,7 +72,7 @@ export async function executeReadFile(ctx: ToolContext, args: ReadFileArgs): Pro
     );
   }
 
-  const bytes = await file.bytes();
+  const bytes = await readBytes(file, rel, "read_file", ReadFileError);
 
   if (bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
     throw new ReadFileError(
