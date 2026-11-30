@@ -1,0 +1,192 @@
+import { capture } from "./capture";
+import {
+  type ExecOptions,
+  type ExecResult,
+  type Executor,
+  MAX_OUTPUT_BYTES,
+  OUTPUT_HEAD_BYTES,
+  OUTPUT_TAIL_BYTES,
+} from "./executor";
+
+export const KILL_GRACE_MS = 2000;
+export const DRAIN_TIMEOUT_MS = 2000;
+const POLL_MS = 10;
+const REAP_LIMIT_MS = 500;
+
+export interface LocalExecutorOptions {
+  readonly drainTimeoutMs?: number;
+  readonly killGraceMs?: number;
+  readonly headBytes?: number;
+  readonly tailBytes?: number;
+  readonly maxOutputBytes?: number;
+}
+
+export class LocalExecutor implements Executor {
+  private readonly drainTimeoutMs: number;
+  private readonly killGraceMs: number;
+  private readonly headBytes: number;
+  private readonly tailBytes: number;
+  private readonly maxOutputBytes: number;
+
+  constructor(options: LocalExecutorOptions = {}) {
+    this.drainTimeoutMs = options.drainTimeoutMs ?? DRAIN_TIMEOUT_MS;
+    this.killGraceMs = options.killGraceMs ?? KILL_GRACE_MS;
+    this.headBytes = options.headBytes ?? OUTPUT_HEAD_BYTES;
+    this.tailBytes = options.tailBytes ?? OUTPUT_TAIL_BYTES;
+    this.maxOutputBytes = options.maxOutputBytes ?? MAX_OUTPUT_BYTES;
+  }
+
+  async run(command: string, opts: ExecOptions): Promise<ExecResult> {
+    const { signal } = opts;
+    signal?.throwIfAborted();
+
+    // Bun's own timeout, signal and maxBuffer options kill only the shell, not its group
+    const proc = Bun.spawn(["bash", "-c", command], {
+      cwd: opts.cwd,
+      env: commandEnv(opts),
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      detached: true,
+    });
+    const pgid = proc.pid;
+    let timedOut = false;
+    let backgroundKilled = false;
+    let outputDetached = false;
+    let outputLimitHit = false;
+    let terminating: Promise<void> | undefined;
+    const terminate = (graceful: boolean): Promise<void> => {
+      if (!graceful) {
+        signalGroup(pgid, "SIGKILL");
+      }
+      terminating ??= (async () => {
+        if (graceful) {
+          signalGroup(pgid, "SIGTERM");
+          if (await waitGone(pgid, this.killGraceMs)) {
+            return;
+          }
+        }
+        signalGroup(pgid, "SIGKILL");
+        await waitGone(pgid, REAP_LIMIT_MS);
+      })();
+      terminating.catch(() => {});
+      return terminating;
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      void terminate(true);
+    }, opts.timeoutMs);
+    const abortWait = Promise.withResolvers<void>();
+    const onAbort = () => {
+      abortWait.resolve();
+      void terminate(false);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      const cap = capture([proc.stdout, proc.stderr], {
+        headBytes: this.headBytes,
+        tailBytes: this.tailBytes,
+        maxBytes: this.maxOutputBytes,
+        onLimit: () => {
+          outputLimitHit = true;
+          void terminate(false);
+        },
+      });
+      await proc.exited;
+      clearTimeout(timer);
+      if (!terminating && groupAlive(pgid)) {
+        backgroundKilled = true;
+        void terminate(true);
+      }
+      await terminating;
+      const outcome = signal?.aborted
+        ? "aborted"
+        : await drain(cap.done, this.drainTimeoutMs, abortWait.promise);
+      switch (outcome) {
+        case "aborted":
+          await cap.cancel();
+          break;
+        case "timeout":
+          outputDetached = true;
+          await cap.cancel();
+          await cap.done;
+          break;
+      }
+      signal?.throwIfAborted();
+
+      return {
+        ...cap.result(),
+        exitCode: proc.exitCode,
+        signal: proc.signalCode,
+        timedOut,
+        backgroundKilled,
+        outputLimitHit,
+        outputDetached,
+      };
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    }
+  }
+}
+
+function commandEnv(opts: ExecOptions): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...process.env, ...opts.env };
+  for (const name of opts.unsetEnv) delete env[name];
+  return env;
+}
+
+async function drain(
+  done: Promise<void>,
+  ms: number,
+  aborted: Promise<void>,
+): Promise<"done" | "timeout" | "aborted"> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), ms);
+  });
+  try {
+    return await Promise.race([
+      done.then(() => "done" as const),
+      timeout,
+      aborted.then(() => "aborted" as const),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function groupAlive(pgid: number): boolean {
+  try {
+    process.kill(-pgid, 0);
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException)?.code === "ESRCH") {
+      return false;
+    }
+    throw err;
+  }
+  return true;
+}
+
+async function waitGone(pgid: number, ms: number): Promise<boolean> {
+  const deadline = performance.now() + ms;
+  while (groupAlive(pgid)) {
+    if (performance.now() >= deadline) {
+      return false;
+    }
+    await Bun.sleep(POLL_MS);
+  }
+  return true;
+}
+
+function signalGroup(pgid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-pgid, signal);
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException)?.code !== "ESRCH") {
+      throw err;
+    }
+  }
+}
