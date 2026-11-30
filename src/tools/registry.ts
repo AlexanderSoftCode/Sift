@@ -7,6 +7,7 @@ import type { Workspace } from "./workspace";
 export interface ToolContext {
   readonly ws: Workspace;
   readonly reads: ReadTracker;
+  readonly signal?: AbortSignal;
 }
 export interface Tool<A extends z.ZodType = z.ZodType> {
   readonly name: string;
