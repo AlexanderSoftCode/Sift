@@ -1,0 +1,232 @@
+import type {
+  AssistantMessage,
+  Message,
+  Provider,
+  ProviderEvent,
+  ToolCall,
+  Usage,
+} from "../provider/types";
+import type { ToolContext, ToolRegistry } from "../tools/registry";
+import type { AgentEvent, AgentEventBody, RunEnd, RunResult, ToolEndError } from "./events";
+import { FifoRwLock } from "./rwlock";
+
+export const MAX_TURNS = 50;
+
+export const NOT_RUN = "[cancelled: not run]";
+export const INTERRUPTED = "[cancelled: interrupted while running]";
+
+const ZERO_USAGE: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
+
+export function truncatedResult(tool: string): string {
+  return `error: ${tool}: not run: the reply reached the output token limit, so the arguments may be cut off; retry with smaller arguments`;
+}
+
+export function internalErrorResult(tool: string): string {
+  return `error: ${tool}: internal error`;
+}
+
+export interface RunOptions {
+  readonly provider: Provider;
+  readonly registry: ToolRegistry;
+  readonly ctx: Omit<ToolContext, "signal">;
+  readonly messages: readonly Message[];
+  readonly emit: (event: AgentEvent) => void;
+  readonly signal?: AbortSignal;
+  readonly agentId?: string;
+  readonly parentId?: string;
+}
+
+interface CallOutcome {
+  readonly content: string;
+  readonly error?: ToolEndError;
+}
+
+interface BatchOutcome {
+  readonly outcomes: readonly CallOutcome[];
+  readonly crash?: { readonly cause: unknown };
+}
+
+export async function runAgent(opts: RunOptions): Promise<RunResult> {
+  const { provider, registry } = opts;
+  const signal = opts.signal ?? new AbortController().signal;
+  const ctx: ToolContext = { ...opts.ctx, signal };
+  const agentId = opts.agentId ?? "0";
+  const ids = opts.parentId === undefined ? { agentId } : { agentId, parentId: opts.parentId };
+  const emit = (body: AgentEventBody) => opts.emit({ ...body, ...ids });
+
+  const messages: Message[] = [...opts.messages];
+  let usage = ZERO_USAGE;
+
+  const finish = (end: RunEnd): RunResult => {
+    const result: RunResult = { ...end, messages, usage };
+    emit({ type: "agent_end", result });
+    return result;
+  };
+
+  emit({ type: "agent_start" });
+
+  for (let turn = 1; ; turn++) {
+    if (signal.aborted) return finish({ kind: "cancelled" });
+    if (turn > MAX_TURNS) return finish({ kind: "turn_limit" });
+
+    emit({ type: "turn_start", turn });
+    let turnUsage = ZERO_USAGE;
+    const endTurn = () => emit({ type: "turn_end", turn, usage: turnUsage });
+
+    let text = "";
+    let done: Extract<ProviderEvent, { type: "done" }> | undefined;
+    try {
+      const req = { messages: [...messages], tools: registry.definitions };
+      for await (const event of provider.stream(req, signal)) {
+        if (event.type === "text_delta") {
+          text += event.text;
+          emit({ type: "text_delta", text: event.text });
+        } else {
+          done = event;
+        }
+      }
+      if (!done) throw new Error("model stream ended without a final message");
+    } catch (err) {
+      if (signal.aborted) {
+        if (text !== "") messages.push({ role: "assistant", content: text });
+        endTurn();
+        return finish({ kind: "cancelled" });
+      }
+      endTurn();
+      return finish({ kind: "error", reason: "provider", cause: err });
+    }
+
+    turnUsage = done.usage;
+    usage = addUsage(usage, done.usage);
+    const message = withoutEmptyCalls(done.message);
+    emit({
+      type: "message_end",
+      message,
+      finishReason: done.finishReason,
+      usage: done.usage,
+    });
+
+    const calls = message.tool_calls ?? [];
+    if (calls.length === 0) {
+      endTurn();
+      const empty = !message.content?.trim();
+      if (done.finishReason === "length") {
+        if (!empty) messages.push(message);
+        return finish({ kind: "output_limit" });
+      }
+      if (empty) return finish({ kind: "error", reason: "empty_reply" });
+      messages.push(message);
+      return finish({ kind: "done" });
+    }
+
+    messages.push(message);
+
+    const batch: BatchOutcome =
+      done.finishReason === "length"
+        ? failTruncated(calls, emit)
+        : await runCalls(calls, registry, ctx, signal, emit);
+
+    calls.forEach((call, i) => {
+      const outcome = batch.outcomes[i] as CallOutcome;
+      messages.push({ role: "tool", tool_call_id: call.id, content: outcome.content });
+    });
+    endTurn();
+
+    if (batch.crash)
+      return finish({ kind: "error", reason: "tool_crash", cause: batch.crash.cause });
+  }
+}
+
+function withoutEmptyCalls(message: AssistantMessage): AssistantMessage {
+  if (message.tool_calls?.length !== 0) return message;
+  const { tool_calls: _, ...rest } = message;
+  return rest;
+}
+
+function failTruncated(
+  calls: readonly ToolCall[],
+  emit: (body: AgentEventBody) => void,
+): BatchOutcome {
+  const outcomes = calls.map((call) => {
+    const outcome: CallOutcome = {
+      content: truncatedResult(call.function.name),
+      error: "truncated",
+    };
+    emitCall(call, outcome, emit);
+    return outcome;
+  });
+  return { outcomes };
+}
+
+async function runCalls(
+  calls: readonly ToolCall[],
+  registry: ToolRegistry,
+  ctx: ToolContext,
+  signal: AbortSignal,
+  emit: (body: AgentEventBody) => void,
+): Promise<BatchOutcome> {
+  const lock = new FifoRwLock();
+  let crash: { cause: unknown } | undefined;
+
+  const run = async (call: ToolCall): Promise<CallOutcome> => {
+    const release = await lock.acquire(
+      registry.isParallel(call.function.name) ? "shared" : "exclusive",
+    );
+    try {
+      if (signal.aborted || crash) {
+        const outcome: CallOutcome = { content: NOT_RUN, error: "not_run" };
+        emitCall(call, outcome, emit);
+        return outcome;
+      }
+      emit({
+        type: "tool_start",
+        callId: call.id,
+        name: call.function.name,
+        args: call.function.arguments,
+      });
+      let outcome: CallOutcome;
+      try {
+        const result = await registry.dispatch(ctx, call);
+        outcome = result.error
+          ? { content: result.content, error: result.error }
+          : { content: result.content };
+      } catch (err) {
+        if (signal.aborted) {
+          outcome = { content: INTERRUPTED, error: "interrupted" };
+        } else {
+          crash ??= { cause: err };
+          outcome = { content: internalErrorResult(call.function.name), error: "internal" };
+        }
+      }
+      emit({ type: "tool_end", callId: call.id, ...outcome });
+      return outcome;
+    } finally {
+      release();
+    }
+  };
+
+  const outcomes = await Promise.all(calls.map(run));
+  return crash ? { outcomes, crash } : { outcomes };
+}
+
+function emitCall(
+  call: ToolCall,
+  outcome: CallOutcome,
+  emit: (body: AgentEventBody) => void,
+): void {
+  emit({
+    type: "tool_start",
+    callId: call.id,
+    name: call.function.name,
+    args: call.function.arguments,
+  });
+  emit({ type: "tool_end", callId: call.id, ...outcome });
+}
+
+function addUsage(a: Usage, b: Usage): Usage {
+  return {
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+    cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
+  };
+}

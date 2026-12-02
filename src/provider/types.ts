@@ -36,3 +36,31 @@ const ToolResult = z.object({
 
 export const Message = z.discriminatedUnion("role", [System, User, Assistant, ToolResult]);
 export type Message = z.infer<typeof Message>;
+
+export type AssistantMessage = Extract<Message, { role: "assistant" }>;
+
+export type FinishReason = "stop" | "tool_calls" | "length" | "content_filter" | "other";
+
+export interface Usage {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadTokens: number;
+}
+
+export interface ModelRequest {
+  readonly messages: readonly Message[];
+  readonly tools: readonly ToolDefinition[];
+}
+
+export type ProviderEvent =
+  | { readonly type: "text_delta"; readonly text: string }
+  | {
+      readonly type: "done";
+      readonly message: AssistantMessage;
+      readonly finishReason: FinishReason;
+      readonly usage: Usage;
+    };
+
+export interface Provider {
+  stream(req: ModelRequest, signal: AbortSignal): AsyncIterable<ProviderEvent>;
+}

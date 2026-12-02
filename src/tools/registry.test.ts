@@ -107,3 +107,42 @@ describe("dispatch", () => {
     );
   });
 });
+
+describe("parallel flag", () => {
+  const sequential = defineTool({
+    name: "sequential",
+    description: "test tool",
+    args: z.object({}),
+    execute: async () => "ok",
+  });
+  const parallel = defineTool({
+    name: "parallel",
+    description: "test tool",
+    args: z.object({}),
+    parallel: true,
+    execute: async () => "ok",
+  });
+
+  test("defineTool defaults parallel to false", () => {
+    expect(sequential.parallel).toBe(false);
+    expect(parallel.parallel).toBe(true);
+  });
+
+  test("isParallel reports the tool's flag and treats unknown names as not parallel", () => {
+    const reg = createRegistry([sequential, parallel]);
+    expect(reg.isParallel("parallel")).toBe(true);
+    expect(reg.isParallel("sequential")).toBe(false);
+    expect(reg.isParallel("missing")).toBe(false);
+  });
+
+  test("the parallel flag stays out of the advertised definition", () => {
+    expect(parallel.definition).toEqual({
+      type: "function",
+      function: {
+        name: "parallel",
+        description: "test tool",
+        parameters: { type: "object", properties: {}, additionalProperties: false },
+      },
+    });
+  });
+});

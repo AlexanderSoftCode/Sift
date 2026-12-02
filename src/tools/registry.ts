@@ -13,6 +13,7 @@ export interface Tool<A extends z.ZodType = z.ZodType> {
   readonly name: string;
   readonly definition: ToolDefinition;
   readonly args: A;
+  readonly parallel: boolean;
   // Method syntax: parameters are checked bivariantly, so Tool<typeof X> fits in Tool[].
   execute(ctx: ToolContext, args: z.infer<A>): Promise<string>;
 }
@@ -27,6 +28,7 @@ export interface DispatchResult {
 export interface ToolRegistry {
   readonly definitions: readonly ToolDefinition[];
   dispatch(ctx: ToolContext, call: ToolCall): Promise<DispatchResult>;
+  isParallel(name: string): boolean;
 }
 
 export function defineTool<A extends z.ZodType>(spec: {
@@ -34,12 +36,14 @@ export function defineTool<A extends z.ZodType>(spec: {
   description: string;
   args: A;
   execute: (ctx: ToolContext, args: z.infer<A>) => Promise<string>;
+  parallel?: boolean;
 }): Tool<A> {
   const { $schema: _, ...parameters } = z.toJSONSchema(spec.args);
   return {
     name: spec.name,
     args: spec.args,
     execute: spec.execute,
+    parallel: spec.parallel ?? false,
     definition: {
       type: "function",
       function: {
@@ -100,6 +104,9 @@ export function createRegistry(tools: readonly Tool[]): ToolRegistry {
         }
         throw err;
       }
+    },
+    isParallel(name) {
+      return byName.get(name)?.parallel ?? false;
     },
   };
 }

@@ -43,6 +43,7 @@ export const readFileTool = defineTool({
     "Paths are relative to the working directory and cannot venture outside it.",
   args: ReadFileArgs,
   execute: executeReadFile,
+  parallel: true,
 });
 
 export async function executeReadFile(ctx: ToolContext, args: ReadFileArgs): Promise<string> {

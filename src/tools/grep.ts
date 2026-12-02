@@ -72,6 +72,7 @@ export function createGrepTool(rgPath: string) {
       "Use this instead of running 'grep' or 'rg' through bash.",
     args: GrepArgs,
     execute: (ctx, args) => executeGrep(rgPath, ctx.ws, args),
+    parallel: true,
   });
 }
 

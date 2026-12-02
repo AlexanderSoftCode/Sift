@@ -56,6 +56,7 @@ export function createGlobTool(rgPath: string) {
       "Use this instead of running 'find' or 'ls -R' through bash.",
     args: GlobArgs,
     execute: (ctx, args) => executeGlob(rgPath, ctx.ws, args),
+    parallel: true,
   });
 }
 
