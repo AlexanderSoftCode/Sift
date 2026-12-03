@@ -14,7 +14,7 @@ import {
   text,
   toolCall,
 } from "../provider/scripted";
-import type { Message, Usage } from "../provider/types";
+import type { Message, Provider, ProviderEvent, Usage } from "../provider/types";
 import { ToolError } from "../tools/errors";
 import { createTools } from "../tools/index";
 import { ReadTracker } from "../tools/read_tracker";
@@ -204,6 +204,18 @@ async function run(script: Script, extra: Partial<RunOptions> = {}): Promise<Run
     ...extra,
   });
   return { result, events, provider };
+}
+
+function bufferedProvider(streamEvents: readonly ProviderEvent[], onClose?: () => void): Provider {
+  return {
+    async *stream() {
+      try {
+        for (const event of streamEvents) yield event;
+      } finally {
+        onClose?.();
+      }
+    },
+  };
 }
 
 function types(events: readonly AgentEvent[]): string[] {
@@ -638,6 +650,69 @@ describe("runAgent: crash and cancel together", () => {
   });
 });
 
+describe("runAgent: emit errors", () => {
+  test("a throwing emit on text_delta is not misclassified as a provider error", async () => {
+    const bug = new Error("renderer bug");
+    await expect(
+      run([{ chunks: ["hi"], reply: text("hi") }], {
+        emit: (e) => {
+          if (e.type === "text_delta") throw bug;
+        },
+      }),
+    ).rejects.toBe(bug);
+  });
+
+  test("a throwing emit on tool_end waits for in-flight parallel siblings before rejecting", async () => {
+    const bug = new Error("renderer bug");
+    const reply = calls(toolCall("c1", "read", { v: "slow" }), toolCall("c2", "echo", { v: "x" }));
+
+    let settled = false;
+    let caught: unknown;
+    const done = run([{ reply }, { reply: text("never") }], {
+      emit: (e) => {
+        if (e.type === "tool_end" && e.callId === "c2") throw bug;
+      },
+    }).then(
+      () => {
+        settled = true;
+      },
+      (err) => {
+        settled = true;
+        caught = err;
+      },
+    );
+
+    await settle();
+    expect(log).toContain("start read slow");
+    expect(settled).toBe(false);
+
+    gateFor("slow").open();
+    await done;
+    expect(caught).toBe(bug);
+    expect(log).toContain("end read slow");
+  });
+
+  test("a throwing emit on tool_end skips calls still waiting for the lock", async () => {
+    const bug = new Error("renderer bug");
+    const reply = calls(toolCall("c1", "echo", { v: "a" }), toolCall("c2", "write", { v: "b" }));
+    const provider = new ScriptedProvider([{ reply }, { reply: text("never") }]);
+
+    await expect(
+      runAgent({
+        provider,
+        registry,
+        ctx,
+        messages: START,
+        emit: (e) => {
+          if (e.type === "tool_end" && e.callId === "c1") throw bug;
+        },
+      }),
+    ).rejects.toBe(bug);
+    expect(log).not.toContain("start write b");
+    expect(provider.requests.length).toBe(1);
+  });
+});
+
 describe("runAgent: parallel execution", () => {
   test("parallel calls overlap", async () => {
     const reply = calls(
@@ -886,6 +961,107 @@ describe("runAgent: cancel", () => {
     expect(provider.requests.length).toBe(0);
     expect(types(events)).toEqual(["agent_start", "agent_end"]);
   });
+  test("aborting during buffered events stops emitting, closes the stream and ends cancelled (not done)", async () => {
+    const controller = new AbortController();
+    const events: AgentEvent[] = [];
+    let closed = false;
+    const provider = bufferedProvider(
+      [
+        { type: "text_delta", text: "Hel" },
+        { type: "text_delta", text: "lo" },
+        { type: "done", message: text("Hello"), finishReason: "stop", usage: usage(10, 2) },
+      ],
+      () => {
+        closed = true;
+      },
+    );
+
+    const result = await runAgent({
+      provider,
+      registry,
+      ctx,
+      messages: START,
+      signal: controller.signal,
+      emit: (e) => {
+        events.push(e);
+        if (e.type === "text_delta" && e.text === "Hel") controller.abort();
+      },
+    });
+
+    expect(closed).toBe(true);
+    expect(result.kind).toBe("cancelled");
+    expect(result.usage).toEqual(NO_USAGE);
+    expect(result.messages).toEqual([SYSTEM, USER, text("Hel")]);
+    expect(types(events)).toEqual([
+      "agent_start",
+      "turn_start",
+      "text_delta",
+      "turn_end",
+      "agent_end",
+    ]);
+  });
+
+  test("aborting before a buffered done with tool calls drops the calls", async () => {
+    const controller = new AbortController();
+    const events: AgentEvent[] = [];
+    const reply = { ...calls(toolCall("c1", "echo", { v: "a" })), content: "Let me check" };
+    const provider = bufferedProvider([
+      { type: "text_delta", text: "Let me check" },
+      { type: "done", message: reply, finishReason: "tool_calls", usage: usage(10, 5) },
+    ]);
+
+    const result = await runAgent({
+      provider,
+      registry,
+      ctx,
+      messages: START,
+      signal: controller.signal,
+      emit: (e) => {
+        events.push(e);
+        if (e.type === "text_delta") controller.abort();
+      },
+    });
+
+    expect(result.kind).toBe("cancelled");
+    expect(result.messages).toEqual([SYSTEM, USER, text("Let me check")]);
+    expect(types(events)).toEqual([
+      "agent_start",
+      "turn_start",
+      "text_delta",
+      "turn_end",
+      "agent_end",
+    ]);
+  });
+
+  test("aborting inside turn_start skips provider.stream and closes the turn", async () => {
+    const controller = new AbortController();
+    const events: AgentEvent[] = [];
+    const { result, provider } = await run([{ reply: text("never") }], {
+      signal: controller.signal,
+      emit: (e) => {
+        events.push(e);
+        if (e.type === "turn_start") controller.abort();
+      },
+    });
+
+    expect(result.kind).toBe("cancelled");
+    expect(provider.requests.length).toBe(0);
+    expect(result.messages).toEqual([SYSTEM, USER]);
+    expect(types(events)).toEqual(["agent_start", "turn_start", "turn_end", "agent_end"]);
+  });
+
+  test("cancel mid-stream after whitespace-only deltas appends nothing", async () => {
+    const controller = new AbortController();
+    const { result } = await run([{ chunks: [" ", "\n\t"], hang: true }], {
+      signal: controller.signal,
+      emit: (e) => {
+        if (e.type === "text_delta" && e.text === "\n\t") controller.abort();
+      },
+    });
+
+    expect(result.kind).toBe("cancelled");
+    expect(result.messages).toEqual([SYSTEM, USER]);
+  });
 });
 
 describe("runAgent: provider errors", () => {
@@ -916,6 +1092,45 @@ describe("runAgent: provider errors", () => {
       { reply: text("never") },
     ]);
     expect(provider.requests.length).toBe(1);
+  });
+  test("a stream that yields done twice ends as error/provider and appends nothing", async () => {
+    const events: AgentEvent[] = [];
+    const provider = bufferedProvider([
+      { type: "done", message: text("first"), finishReason: "stop", usage: NO_USAGE },
+      { type: "done", message: text("second"), finishReason: "stop", usage: NO_USAGE },
+    ]);
+
+    const result = await runAgent({
+      provider,
+      registry,
+      ctx,
+      messages: START,
+      emit: (e) => events.push(e),
+    });
+
+    expect(result).toMatchObject({ kind: "error", reason: "provider" });
+    expect(result.messages).toEqual([SYSTEM, USER]);
+    expect(types(events)).not.toContain("message_end");
+  });
+
+  test("a stream that yields text_delta after done ends as error/provider", async () => {
+    const events: AgentEvent[] = [];
+    const provider = bufferedProvider([
+      { type: "done", message: text("first"), finishReason: "stop", usage: NO_USAGE },
+      { type: "text_delta", text: "stray" },
+    ]);
+
+    const result = await runAgent({
+      provider,
+      registry,
+      ctx,
+      messages: START,
+      emit: (e) => events.push(e),
+    });
+
+    expect(result).toMatchObject({ kind: "error", reason: "provider" });
+    expect(result.messages).toEqual([SYSTEM, USER]);
+    expect(events.filter((e) => e.type === "text_delta")).toEqual([]);
   });
 });
 

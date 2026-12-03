@@ -75,25 +75,39 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
 
     let text = "";
     let done: Extract<ProviderEvent, { type: "done" }> | undefined;
+    let emitFailure: { readonly error: unknown } | undefined;
     try {
-      const req = { messages: [...messages], tools: registry.definitions };
-      for await (const event of provider.stream(req, signal)) {
-        if (event.type === "text_delta") {
-          text += event.text;
-          emit({ type: "text_delta", text: event.text });
-        } else {
-          done = event;
+      if (!signal.aborted) {
+        const req = { messages: [...messages], tools: registry.definitions };
+        for await (const event of provider.stream(req, signal)) {
+          if (signal.aborted) break;
+          if (done) throw new Error(`model stream yielded ${event.type} after its final message`);
+          if (event.type === "text_delta") {
+            text += event.text;
+            try {
+              emit({ type: "text_delta", text: event.text });
+            } catch (error) {
+              emitFailure = { error };
+              throw error;
+            }
+          } else {
+            done = event;
+          }
         }
       }
-      if (!done) throw new Error("model stream ended without a final message");
+      if (!done && !signal.aborted) throw new Error("model stream ended without a final message");
     } catch (err) {
-      if (signal.aborted) {
-        if (text !== "") messages.push({ role: "assistant", content: text });
+      if (emitFailure) throw emitFailure.error;
+      if (!signal.aborted) {
         endTurn();
-        return finish({ kind: "cancelled" });
+        return finish({ kind: "error", reason: "provider", cause: err });
       }
+      done = undefined;
+    }
+    if (!done) {
+      if (text.trim() !== "") messages.push({ role: "assistant", content: text });
       endTurn();
-      return finish({ kind: "error", reason: "provider", cause: err });
+      return finish({ kind: "cancelled" });
     }
 
     turnUsage = done.usage;
@@ -167,13 +181,14 @@ async function runCalls(
 ): Promise<BatchOutcome> {
   const lock = new FifoRwLock();
   let crash: { cause: unknown } | undefined;
+  let emitFailure: { error: unknown } | undefined;
 
   const run = async (call: ToolCall): Promise<CallOutcome> => {
     const release = await lock.acquire(
       registry.isParallel(call.function.name) ? "shared" : "exclusive",
     );
     try {
-      if (signal.aborted || crash) {
+      if (signal.aborted || crash || emitFailure) {
         const outcome: CallOutcome = { content: NOT_RUN, error: "not_run" };
         emitCall(call, outcome, emit);
         return outcome;
@@ -200,12 +215,17 @@ async function runCalls(
       }
       emit({ type: "tool_end", callId: call.id, ...outcome });
       return outcome;
+    } catch (error) {
+      emitFailure ??= { error };
+      throw error;
     } finally {
       release();
     }
   };
 
-  const outcomes = await Promise.all(calls.map(run));
+  const settled = await Promise.allSettled(calls.map(run));
+  if (emitFailure) throw emitFailure.error;
+  const outcomes = settled.map((s) => (s as PromiseFulfilledResult<CallOutcome>).value);
   return crash ? { outcomes, crash } : { outcomes };
 }
 
