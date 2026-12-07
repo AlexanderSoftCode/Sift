@@ -1,0 +1,173 @@
+import { z } from "zod";
+import { APIError } from "./errors";
+import type { AssistantMessage, FinishReason, ToolCall, Usage } from "./types";
+
+const ToolCallDelta = z.object({
+  index: z.number().nullish(),
+  id: z.string().nullish(),
+  function: z
+    .object({
+      name: z.string().nullish(),
+      arguments: z.string().nullish(),
+    })
+    .nullish(),
+});
+type ToolCallDelta = z.infer<typeof ToolCallDelta>;
+
+const Chunk = z.object({
+  choices: z
+    .array(
+      z.object({
+        delta: z
+          .object({
+            content: z.string().nullish(),
+            reasoning_content: z.string().nullish(),
+            tool_calls: z.array(ToolCallDelta).nullish(),
+          })
+          .nullish(),
+        finish_reason: z.string().nullish(),
+      }),
+    )
+    .nullish(),
+  usage: z
+    .object({
+      prompt_tokens: z.number().nullish(),
+      completion_tokens: z.number().nullish(),
+      prompt_tokens_details: z.object({ cached_tokens: z.number().nullish() }).nullish(),
+      prompt_cache_hit_tokens: z.number().nullish(),
+    })
+    .nullish(),
+});
+
+interface PendingCall {
+  id?: string;
+  name?: string;
+  arguments: string;
+}
+
+export interface Assembled {
+  readonly message: AssistantMessage;
+  readonly finishReason: FinishReason;
+  readonly usage: Usage;
+}
+
+export class StreamAssembler {
+  private content = "";
+  private reasoning = "";
+  private finishReason?: FinishReason;
+  private readonly calls: PendingCall[] = [];
+  private readonly byIndex = new Map<number, PendingCall>();
+  private readonly byId = new Map<string, PendingCall>();
+  private last?: PendingCall;
+  private usage: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
+
+  push(raw: unknown): string | undefined {
+    const parsed = Chunk.safeParse(raw);
+    if (!parsed.success) throw invalidStream("a chunk did not have the expected shape");
+    const chunk = parsed.data;
+
+    let visible = "";
+    for (const choice of chunk.choices ?? []) {
+      const delta = choice.delta;
+      if (delta?.content) {
+        this.content += delta.content;
+        visible += delta.content;
+      }
+      if (delta?.reasoning_content) this.reasoning += delta.reasoning_content;
+      for (const tc of delta?.tool_calls ?? []) this.pushToolCall(tc);
+      if (choice.finish_reason) this.finishReason = toFinishReason(choice.finish_reason);
+    }
+
+    const u = chunk.usage;
+    if (u) {
+      this.usage = {
+        inputTokens: u.prompt_tokens ?? this.usage.inputTokens,
+        outputTokens: u.completion_tokens ?? this.usage.outputTokens,
+        cacheReadTokens:
+          u.prompt_tokens_details?.cached_tokens ??
+          u.prompt_cache_hit_tokens ??
+          this.usage.cacheReadTokens,
+      };
+    }
+
+    return visible === "" ? undefined : visible;
+  }
+
+  finish(): Assembled {
+    if (!this.finishReason) {
+      throw new APIError(
+        "network",
+        `the model stream ended without a finish reason after ${this.content.length} characters and ${this.calls.length} tool calls`,
+        { code: "stream_truncated" },
+      );
+    }
+
+    const toolCalls = this.calls.map((call, i): ToolCall => {
+      if (!call.id) throw invalidStream(`tool call ${i + 1} has no id`);
+      if (!call.name) throw invalidStream(`tool call ${call.id} has no name`);
+      return {
+        id: call.id,
+        type: "function",
+        function: { name: call.name, arguments: call.arguments },
+      };
+    });
+
+    const message: AssistantMessage = {
+      role: "assistant",
+      content: this.content || null,
+      ...(this.reasoning ? { reasoning_content: this.reasoning } : {}),
+      ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+    };
+    return { message, finishReason: this.finishReason, usage: this.usage };
+  }
+
+  private pushToolCall(tc: ToolCallDelta): void {
+    const call = this.route(tc);
+
+    if (tc.id) {
+      call.id = tc.id;
+      this.byId.set(tc.id, call);
+    }
+    if (tc.index != null) this.byIndex.set(tc.index, call);
+    if (tc.function?.name) call.name = tc.function.name;
+    if (tc.function?.arguments) call.arguments += tc.function.arguments;
+    this.last = call;
+  }
+
+  private route(tc: ToolCallDelta): PendingCall {
+    if (tc.id) {
+      const known = this.byId.get(tc.id);
+      if (known) return known;
+    }
+    if (tc.index != null) {
+      const atIndex = this.byIndex.get(tc.index);
+      if (atIndex && (!tc.id || !atIndex.id)) return atIndex;
+      return this.newCall();
+    }
+    if (tc.id) return this.newCall();
+    if (this.last) return this.last;
+    throw invalidStream("a tool call delta had neither an index nor an id");
+  }
+
+  private newCall(): PendingCall {
+    const call: PendingCall = { arguments: "" };
+    this.calls.push(call);
+    return call;
+  }
+}
+
+function invalidStream(message: string): APIError {
+  return new APIError("server", `invalid model stream: ${message}`, { code: "invalid_stream" });
+}
+
+function toFinishReason(wire: string): FinishReason {
+  switch (wire) {
+    case "stop":
+    case "tool_calls":
+    case "length":
+    case "content_filter":
+      return wire;
+    default:
+      return "other";
+  }
+}

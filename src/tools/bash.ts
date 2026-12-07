@@ -6,6 +6,7 @@ import {
   OUTPUT_HEAD_BYTES,
   OUTPUT_TAIL_BYTES,
 } from "../exec/executor";
+import { CREDENTIAL_ENV_NAMES } from "../provider/credentials";
 import { ToolError } from "./errors";
 import { defineTool, type ToolContext } from "./registry";
 
@@ -83,7 +84,7 @@ export async function executeBash(
     result = await exec.run(args.command, {
       cwd: ctx.ws.root,
       env: COMMAND_ENV,
-      unsetEnv: [],
+      unsetEnv: CREDENTIAL_ENV_NAMES,
       timeoutMs,
       signal: ctx.signal,
     });

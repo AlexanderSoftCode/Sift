@@ -1,0 +1,12 @@
+data: {"id":"chatcmpl-AA1","object":"chat.completion.chunk","created":1764676800,"model":"gpt-5.4-mini","system_fingerprint":"fp_1","choices":[{"index":0,"delta":{"role":"assistant","content":"","refusal":null},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-AA1","object":"chat.completion.chunk","created":1764676800,"model":"gpt-5.4-mini","system_fingerprint":"fp_1","choices":[{"index":0,"delta":{"content":"The repo"},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-AA1","object":"chat.completion.chunk","created":1764676800,"model":"gpt-5.4-mini","system_fingerprint":"fp_1","choices":[{"index":0,"delta":{"content":" has 3 files."},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-AA1","object":"chat.completion.chunk","created":1764676800,"model":"gpt-5.4-mini","system_fingerprint":"fp_1","choices":[{"index":0,"delta":{},"logprobs":null,"finish_reason":"stop"}],"usage":null}
+
+data: {"id":"chatcmpl-AA1","object":"chat.completion.chunk","created":1764676800,"model":"gpt-5.4-mini","system_fingerprint":"fp_1","choices":[],"usage":{"prompt_tokens":1200,"completion_tokens":6,"total_tokens":1206,"prompt_tokens_details":{"cached_tokens":1024,"audio_tokens":0},"completion_tokens_details":{"reasoning_tokens":0,"audio_tokens":0}}}
+
+data: [DONE]
+

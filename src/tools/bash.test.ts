@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import type { ExecOptions, ExecResult, Executor } from "../exec/executor";
 import { LocalExecutor } from "../exec/local";
+import { CREDENTIAL_ENV_NAMES } from "../provider/credentials";
 import type { ToolCall } from "../provider/types";
 import { COMMAND_ENV, createBashTool } from "./bash";
 import { ReadTracker } from "./read_tracker";
@@ -248,7 +249,7 @@ describe("bash: executor options", () => {
     expect(only?.opts).toEqual({
       cwd: root,
       env: COMMAND_ENV,
-      unsetEnv: [],
+      unsetEnv: CREDENTIAL_ENV_NAMES,
       timeoutMs: 120_000,
       signal: controller.signal,
     });
@@ -357,6 +358,22 @@ describe("bash: with LocalExecutor", () => {
   test("runs in the workspace root and reports the exit code", async () => {
     const out = await dispatchWith(local, { command: "pwd; exit 2" });
     expect(out).toEqual({ content: `${root}\n[exit code 2]` });
+  });
+
+  test("commands cannot see the provider API keys", async () => {
+    const saved = CREDENTIAL_ENV_NAMES.map((name) => [name, process.env[name]] as const);
+    for (const name of CREDENTIAL_ENV_NAMES) process.env[name] = `secret-${name}`;
+    try {
+      const out = await dispatchWith(local, {
+        command: 'echo "[$OPENAI_API_KEY][$DEEPSEEK_API_KEY]"; env | grep -c _API_KEY=secret',
+      });
+      expect(out.content).toBe("[][]\n0\n[exit code 1]");
+    } finally {
+      for (const [name, value] of saved) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
   });
 
   test("commands see the env overrides", async () => {

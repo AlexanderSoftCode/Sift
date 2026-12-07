@@ -1,0 +1,2 @@
+data: {"id":"chatcmpl-AA3","object":"chat.completion.chunk","created":1764676806,"model":"gpt-5.4-mini","choices":[{"index":0,"delta":{"role":"assistant","content":"Partial ans"},"finish_reason":null}],"usage":null}
+

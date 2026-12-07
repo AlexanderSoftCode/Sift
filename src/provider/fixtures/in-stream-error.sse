@@ -1,0 +1,4 @@
+: OPENROUTER PROCESSING
+
+data: {"id":"gen-2","object":"chat.completion.chunk","created":1764676805,"provider":"Upstream","error":{"code":502,"message":"Upstream provider returned an error"},"choices":[{"index":0,"delta":{"content":""},"finish_reason":"error"}]}
+
