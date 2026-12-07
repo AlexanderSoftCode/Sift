@@ -55,12 +55,17 @@ export function createGlobTool(rgPath: string) {
       "Use `grep` to search inside files. " +
       "Use this instead of running 'find' or 'ls -R' through bash.",
     args: GlobArgs,
-    execute: (ctx, args) => executeGlob(rgPath, ctx.ws, args),
+    execute: (ctx, args) => executeGlob(rgPath, ctx.ws, args, ctx.signal),
     parallel: true,
   });
 }
 
-export async function executeGlob(rgPath: string, ws: Workspace, args: GlobArgs): Promise<string> {
+export async function executeGlob(
+  rgPath: string,
+  ws: Workspace,
+  args: GlobArgs,
+  signal?: AbortSignal,
+): Promise<string> {
   if (args.pattern.startsWith("!")) {
     throw new GlobError(
       "glob: pattern cannot start with '!'; to exclude files, narrow pattern or path instead",
@@ -97,7 +102,13 @@ export async function executeGlob(rgPath: string, ws: Workspace, args: GlobArgs)
 
   // The pattern is matched here, not passed as --glob: rg overrides beat .gitignore, so a
   // pattern like '*' would list node_modules. --pre-glob only makes rg validate it.
-  const result = await runRipgrep(rgPath, ["--files", "--null", `--pre-glob=${args.pattern}`], abs);
+  const result = await runRipgrep(
+    rgPath,
+    ["--files", "--null", `--pre-glob=${args.pattern}`],
+    abs,
+    RG_TIMEOUT_MS,
+    signal,
+  );
 
   if (result.kind === "error") {
     throw new GlobError(`glob: ${result.stderr.replace(/^rg: /gm, "").trim()}`);

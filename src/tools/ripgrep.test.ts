@@ -160,6 +160,38 @@ describe("runRipgrep", () => {
     expect(performance.now() - started).toBeLessThan(5_000);
   });
 
+  test("aborting the signal kills a running process and rejects instead of returning timeout", async () => {
+    const ready = path.join(tmp, "ready");
+    const fake = path.join(tmp, "slow-rg");
+    await writeFile(fake, `#!/bin/sh\necho ok > ${ready}\nexec sleep 30\n`);
+    await chmod(fake, 0o755);
+
+    const ac = new AbortController();
+    const started = performance.now();
+    const pending = runRipgrep(fake, [], ws, 10_000, ac.signal);
+
+    while (!(await Bun.file(ready).exists())) {
+      await Bun.sleep(10);
+    }
+    ac.abort(new Error("user cancelled"));
+
+    await expect(pending).rejects.toThrow("user cancelled");
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
+  test("an already-aborted signal rejects without spawning the binary", async () => {
+    const marker = path.join(tmp, "spawned");
+    const fake = path.join(tmp, "marker-rg");
+    await writeFile(fake, `#!/bin/sh\necho yes > ${marker}\n`);
+    await chmod(fake, 0o755);
+
+    const ac = new AbortController();
+    ac.abort(new Error("already stopped"));
+
+    await expect(runRipgrep(fake, [], ws, 10_000, ac.signal)).rejects.toThrow("already stopped");
+    expect(await Bun.file(marker).exists()).toBe(false);
+  });
+
   describe("unreadable paths", () => {
     const asRoot = process.getuid?.() === 0;
     let locked: string;

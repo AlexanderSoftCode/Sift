@@ -1,3 +1,4 @@
+import { readdir } from "node:fs/promises";
 import { WorkspaceError, type Workspace } from "../tools/workspace";
 
 export const CONTEXT_FILE_NAMES = ["AGENTS.md", "CLAUDE.md"] as const;
@@ -22,7 +23,17 @@ export async function loadContextFile(
   ws: Workspace,
   warn: (message: string) => void,
 ): Promise<ContextFile | undefined> {
+  let entries: Set<string>;
+  try {
+    entries = new Set(await readdir(ws.root));
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    warn(`skipping context files: cannot read workspace root (${code ?? String(err)})`);
+    return undefined;
+  }
+
   for (const name of CONTEXT_FILE_NAMES) {
+    if (!entries.has(name)) continue;
     let abs: string;
     try {
       abs = (await ws.resolve(name)).abs;

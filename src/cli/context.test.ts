@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { realpathSync } from "node:fs";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Workspace } from "../tools/workspace";
@@ -28,6 +28,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  await chmod(root, 0o755).catch(() => {});
   await rm(base, { recursive: true, force: true });
 });
 
@@ -57,10 +58,27 @@ describe("loadContextFile", () => {
     expect((await load())?.name).toBe("CLAUDE.md");
   });
 
-  test("names are exact: agents.md is not loaded", async () => {
+  test("names are exact: agents.md is not loaded, even on a case-insensitive filesystem", async () => {
     await writeFile(path.join(root, "agents.md"), "lower");
-    const loaded = await load();
-    if (loaded) expect(loaded.text).not.toBe("lower");
+    expect(await load()).toBeUndefined();
+
+    const caseInsensitiveWs = {
+      root: ws.root,
+      async resolve(input: string) {
+        if (input === "AGENTS.md") return { abs: path.join(root, "agents.md"), rel: "agents.md" };
+        return ws.resolve(input);
+      },
+    } as Workspace;
+    expect(await loadContextFile(caseInsensitiveWs, (m) => warnings.push(m))).toBeUndefined();
+    expect(warnings).toEqual([]);
+  });
+
+  test("an unreadable workspace root warns and returns undefined", async () => {
+    if (process.getuid?.() === 0) return;
+    await writeFile(path.join(root, "AGENTS.md"), "agents\n");
+    await chmod(root, 0o000);
+    expect(await load()).toBeUndefined();
+    expect(warnings).toEqual(["skipping context files: cannot read workspace root (EACCES)"]);
   });
 
   test("an AGENTS.md directory counts as absent", async () => {

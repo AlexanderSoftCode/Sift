@@ -79,10 +79,14 @@ export function parseConfig(raw: unknown, file: string): LoadedConfig {
 function requiredString(fields: Record<string, unknown>, name: string, file: string): string {
   const value = fields[name];
   if (value === undefined) throw new ConfigError(`${file}: ${name} is required`);
-  if (typeof value !== "string" || value.trim() === "") {
+  if (typeof value !== "string") {
     throw new ConfigError(`${file}: ${name} must be a non-empty string`);
   }
-  return value;
+  const trimmed = value.trim();
+  if (trimmed === "") {
+    throw new ConfigError(`${file}: ${name} must be a non-empty string`);
+  }
+  return trimmed;
 }
 
 function checkBaseUrl(baseUrl: string, file: string): void {
@@ -94,6 +98,9 @@ function checkBaseUrl(baseUrl: string, file: string): void {
   }
   if (url.username || url.password) {
     throw new ConfigError(`${file}: baseUrl must not contain a user name or password`);
+  }
+  if (url.search || url.hash || baseUrl.includes("?") || baseUrl.includes("#")) {
+    throw new ConfigError(`${file}: baseUrl must not contain a query string or fragment`);
   }
   if (url.protocol === "https:") return;
   if (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname)) return;

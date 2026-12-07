@@ -44,13 +44,17 @@ export async function runRipgrep(
   args: readonly string[],
   cwd: string,
   timeoutMs = RG_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<RipgrepResult> {
+  signal?.throwIfAborted();
   const gitArgs = (await isInsideGitRepo(cwd)) ? [] : ["--no-require-git"];
+  signal?.throwIfAborted();
   const proc = Bun.spawn([rgPath, ...RG_DEFAULT_ARGS, ...gitArgs, ...args, "--glob=!.git"], {
     cwd,
     stdout: "pipe",
     stderr: "pipe",
     timeout: timeoutMs,
+    signal,
     killSignal: "SIGKILL",
   });
 
@@ -59,6 +63,7 @@ export async function runRipgrep(
     proc.stderr.text(),
     proc.exited,
   ]);
+  signal?.throwIfAborted();
   const timedOut = proc.signalCode !== null;
   if (timedOut) {
     return { kind: "timeout" };
