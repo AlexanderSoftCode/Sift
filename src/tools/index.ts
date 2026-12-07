@@ -10,6 +10,8 @@ import { writeFileTool } from "./write_file";
 export interface CreateToolsOptions {
   readonly rgPath: string;
   readonly executor: Executor;
+  /** Env vars bash removes from each command, on top of the built-in provider key names */
+  readonly credentialEnvNames?: readonly string[];
 }
 
 export function createTools(options: CreateToolsOptions): Tool[] {
@@ -19,6 +21,6 @@ export function createTools(options: CreateToolsOptions): Tool[] {
     writeFileTool,
     createGlobTool(options.rgPath),
     createGrepTool(options.rgPath),
-    createBashTool(options.executor),
+    createBashTool(options.executor, options.credentialEnvNames),
   ];
 }

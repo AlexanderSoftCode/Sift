@@ -39,8 +39,7 @@ export const editFileTool = defineTool({
     "Copy old_string from read_file output without the line-number prefix (the number and the tab). " +
     "Editing needs a read_file of that file earlier in the session and fails if the file changed since. " +
     "Use write_file to create files. " +
-    "Use this instead of running 'sed' or 'perl' through bash. " +
-    "Paths are relative to the working directory and cannot venture outside it.",
+    "Use this instead of running 'sed' or 'perl' through bash.",
   args: EditFileArgs,
   execute: executeEditFile,
 });

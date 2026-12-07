@@ -1,0 +1,421 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { realpathSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { APIError } from "../provider/errors";
+import { calls, type Script, ScriptedProvider, text, toolCall } from "../provider/scripted";
+import type { Provider } from "../provider/types";
+import { RipgrepNotFoundError, resolveRipgrep } from "../tools/ripgrep";
+import type { CancelSignal } from "./exit";
+import { MemoryStream } from "./test_streams";
+import { SYSTEM_PROMPT } from "./prompt";
+import { type CliOptions, type ProviderSettings, runCli, type SignalSource } from "./run";
+
+const KEY = "sk-test-0123456789";
+
+class FakeSignals implements SignalSource {
+  readonly listeners = new Map<CancelSignal, Set<() => void>>();
+  on(signal: CancelSignal, listener: () => void) {
+    if (!this.listeners.has(signal)) this.listeners.set(signal, new Set());
+    this.listeners.get(signal)?.add(listener);
+  }
+  off(signal: CancelSignal, listener: () => void) {
+    this.listeners.get(signal)?.delete(listener);
+  }
+  send(signal: CancelSignal) {
+    for (const listener of this.listeners.get(signal) ?? []) listener();
+  }
+  count(): number {
+    return [...this.listeners.values()].reduce((n, set) => n + set.size, 0);
+  }
+}
+
+let base: string;
+let root: string;
+let configFile: string;
+
+beforeEach(async () => {
+  base = realpathSync(await mkdtemp(path.join(os.tmpdir(), "sift-cli-")));
+  root = path.join(base, "repo");
+  await mkdir(root);
+  configFile = path.join(base, "config.json");
+  await writeConfig({});
+});
+
+afterEach(async () => {
+  await rm(base, { recursive: true, force: true });
+});
+
+async function writeConfig(extra: Record<string, unknown>) {
+  await writeFile(
+    configFile,
+    JSON.stringify({
+      baseUrl: "https://api.example.com/v1",
+      model: "test-model",
+      apiKeyEnv: "SIFT_TEST_KEY",
+      ...extra,
+    }),
+  );
+}
+
+interface Run {
+  readonly code: number;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly provider?: ScriptedProvider;
+  readonly settings?: ProviderSettings;
+  readonly signals: FakeSignals;
+  readonly exits: number[];
+}
+
+async function cli(
+  argv: string[],
+  script: Script | Provider = [{ reply: text("ok") }],
+  extra: Partial<CliOptions> = {},
+): Promise<Run> {
+  const stdout = new MemoryStream();
+  const stderr = new MemoryStream();
+  const signals = new FakeSignals();
+  const exits: number[] = [];
+  const provider =
+    Array.isArray(script) || typeof script === "function"
+      ? new ScriptedProvider(script as Script)
+      : (script as Provider);
+  let settings: ProviderSettings | undefined;
+  const code = await runCli({
+    argv,
+    env: { SIFT_TEST_KEY: KEY },
+    cwd: root,
+    stdout,
+    stderr,
+    stdinIsTTY: false,
+    signals,
+    exit: (c) => exits.push(c),
+    now: () => new Date(2026, 11, 6, 9, 30),
+    createProvider: (s) => {
+      settings = s;
+      return provider;
+    },
+    rgPath: resolveRipgrep,
+    ...extra,
+  });
+  return {
+    code,
+    stdout: stdout.text,
+    stderr: stderr.text,
+    ...(provider instanceof ScriptedProvider ? { provider } : {}),
+    ...(settings ? { settings } : {}),
+    signals,
+    exits,
+  };
+}
+
+const run = (script?: Script | Provider, extraArgs: string[] = [], extra?: Partial<CliOptions>) =>
+  cli(["-p", "do it", "--config", configFile, ...extraArgs], script, extra);
+
+describe("runCli: a successful run", () => {
+  test("prints the final reply on stdout only and exits 0", async () => {
+    const r = await run([{ reply: text("All done.") }]);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toBe("All done.\n");
+    expect(r.stderr).toBe("");
+  });
+
+  test("sends the fixed system prompt and one context message", async () => {
+    const r = await run();
+    const messages = r.provider?.requests[0]?.messages;
+    expect(messages).toEqual([
+      { role: "system", content: SYSTEM_PROMPT },
+      {
+        role: "user",
+        content: `<environment>\nOS: ${process.platform} ${process.arch}\nWorkspace: ${root}\nDate: 2026-12-06\n</environment>\n\ndo it`,
+      },
+    ]);
+  });
+
+  test("the system prompt has no date, path or other varying value", () => {
+    expect(SYSTEM_PROMPT).not.toMatch(/\d{4}-\d{2}-\d{2}|\/home|\/tmp|linux|darwin/);
+  });
+
+  test("AGENTS.md goes in the context message; --no-context-file and contextFile: false leave it out", async () => {
+    await writeFile(path.join(root, "AGENTS.md"), "Use bun.\n");
+    const withFile = await run();
+    expect(withFile.provider?.requests[0]?.messages[1]?.content).toStartWith(
+      '<project_instructions path="AGENTS.md">',
+    );
+
+    const flagged = await run(undefined, ["--no-context-file"]);
+    expect(flagged.provider?.requests[0]?.messages[1]?.content).toStartWith("<environment>");
+
+    await writeConfig({ contextFile: false });
+    const configured = await run();
+    expect(configured.provider?.requests[0]?.messages[1]?.content).toStartWith("<environment>");
+  });
+
+  test("--date pins the date", async () => {
+    const r = await run(undefined, ["--date", "2025-01-02"]);
+    expect(r.provider?.requests[0]?.messages[1]?.content).toContain("Date: 2025-01-02\n");
+  });
+
+  test("the provider gets baseUrl and model from the file, the key from the env; --model overrides the model", async () => {
+    expect((await run()).settings).toEqual({
+      baseUrl: "https://api.example.com/v1",
+      model: "test-model",
+      apiKey: KEY,
+    });
+    expect((await run(undefined, ["-m", "other"])).settings?.model).toBe("other");
+  });
+
+  test("tool turns print narration and tool lines on stderr, not stdout", async () => {
+    await writeFile(path.join(root, "a.txt"), "hello\n");
+    const r = await run([
+      {
+        reply: {
+          role: "assistant",
+          content: "Let me read it.",
+          tool_calls: [toolCall("c1", "read_file", { path: "a.txt" })],
+        },
+      },
+      { reply: calls(toolCall("c2", "read_file", { path: "missing.txt" })) },
+      { reply: text("It says hello.") },
+    ]);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toBe("It says hello.\n");
+    expect(r.stderr).toBe(
+      "Let me read it.\n· read_file: a.txt\n· read_file: missing.txt\n  error: read_file: file not found: missing.txt\n",
+    );
+  });
+
+  test("the bash tool hides the configured key variable from commands", async () => {
+    const saved = process.env.SIFT_TEST_KEY;
+    process.env.SIFT_TEST_KEY = KEY;
+    try {
+      const r = await run([
+        { reply: calls(toolCall("c1", "bash", { command: 'echo "[$SIFT_TEST_KEY]"' })) },
+        { reply: text("ok") },
+      ]);
+      const toolResult = r.provider?.requests[1]?.messages.at(-1);
+      expect(toolResult).toMatchObject({ role: "tool", content: "[]\n[exit code 0]" });
+    } finally {
+      if (saved === undefined) delete process.env.SIFT_TEST_KEY;
+      else process.env.SIFT_TEST_KEY = saved;
+    }
+  });
+
+  test("signal listeners are removed when the run ends", async () => {
+    const r = await run();
+    expect(r.signals.count()).toBe(0);
+  });
+});
+
+describe("runCli: exit codes and end lines", () => {
+  test("a provider error exits 1 with the message, the key redacted", async () => {
+    const err = new APIError("auth", `Incorrect API key provided: ${KEY}`, { status: 401 });
+    const r = await run([{ error: err }]);
+    expect(r.code).toBe(1);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toBe("sift: error: provider: Incorrect API key provided: [redacted]\n");
+  });
+
+  test("an empty reply exits 1", async () => {
+    const r = await run([{ reply: text("") }]);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toBe("sift: error: the model sent an empty reply\n");
+  });
+
+  test("a content-filtered reply exits 1 and still prints its text", async () => {
+    const r = await run([{ reply: text("partial"), finishReason: "content_filter" }]);
+    expect(r.code).toBe(1);
+    expect(r.stdout).toBe("partial\n");
+    expect(r.stderr).toBe("sift: error: the provider's content filter stopped the reply\n");
+  });
+
+  test("a turn limit exits 3", async () => {
+    const r = await run(() => ({ reply: calls(toolCall("c", "glob", { pattern: "*.nope" })) }));
+    expect(r.code).toBe(3);
+    expect(r.stderr).toEndWith("sift: stopped: turn limit reached (50 turns)\n");
+  });
+
+  test("an output limit exits 4 and prints the cut-off reply", async () => {
+    const r = await run([{ reply: text("a long answ"), finishReason: "length" }]);
+    expect(r.code).toBe(4);
+    expect(r.stdout).toBe("a long answ\n");
+    expect(r.stderr).toBe("sift: stopped: the reply reached the model's output token limit\n");
+  });
+
+  test("a context overflow exits 5", async () => {
+    const err = new APIError("bad_request", "too long", { status: 400, code: "context_length" });
+    const r = await run([{ error: err }]);
+    expect(r.code).toBe(5);
+    expect(r.stderr).toBe("sift: stopped: the conversation outgrew the model's context window\n");
+  });
+
+  test("a plain exception from the provider is a provider error, exit 1", async () => {
+    const provider: Provider = {
+      // biome-ignore lint/correctness/useYield: throws before yielding
+      async *stream() {
+        throw new Error("boom");
+      },
+    };
+    const r = await run(provider, [], {
+      createProvider: () => provider,
+    });
+    expect(r.code).toBe(1);
+    expect(r.stderr).toBe("sift: error: provider: boom\n");
+  });
+
+  test("a non-EPIPE stdout error turns exit 0 into 1", async () => {
+    const enospc = () => Object.assign(new Error("write ENOSPC"), { code: "ENOSPC" });
+    const r = await run(undefined, [], { stdout: new MemoryStream(enospc) });
+    expect(r.code).toBe(1);
+    expect(r.stderr).toBe("sift: error: could not write the reply: ENOSPC\n");
+  });
+
+  test("EPIPE on stdout keeps exit 0", async () => {
+    const epipe = () => Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+    const r = await run(undefined, [], { stdout: new MemoryStream(epipe) });
+    expect(r.code).toBe(0);
+    expect(r.stderr).toBe("");
+  });
+
+  test("a non-EPIPE stdout error keeps a non-zero code", async () => {
+    const enospc = () => Object.assign(new Error("write ENOSPC"), { code: "ENOSPC" });
+    const r = await run([{ reply: text("x"), finishReason: "length" }], [], {
+      stdout: new MemoryStream(enospc),
+    });
+    expect(r.code).toBe(4);
+  });
+});
+
+describe("runCli: signals", () => {
+  function hanging(onStart: () => void): Provider {
+    return {
+      async *stream(_req, signal) {
+        onStart();
+        if (!signal.aborted) {
+          await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
+        }
+        signal.throwIfAborted();
+        yield* [];
+      },
+    };
+  }
+
+  test.each([
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+    ["SIGHUP", 129],
+  ] as const)("%s cancels the run and exits %i", async (signal, expected) => {
+    const signals = new FakeSignals();
+    const provider = hanging(() => signals.send(signal));
+    const r = await cli(["-p", "t", "--config", configFile], provider, { signals });
+    expect(r.code).toBe(expected);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toBe("sift: cancelling…\nsift: cancelled\n");
+  });
+
+  test("a second signal exits at once with the first signal's code", async () => {
+    const signals = new FakeSignals();
+    const exits: number[] = [];
+    const provider = hanging(() => {
+      signals.send("SIGTERM");
+      signals.send("SIGINT");
+    });
+    await cli(["-p", "t", "--config", configFile], provider, {
+      signals,
+      exit: (c) => exits.push(c),
+    });
+    expect(exits).toEqual([143]);
+  });
+
+  test("a signal after the final reply still exits 128+n", async () => {
+    const signals = new FakeSignals();
+    const provider: Provider = {
+      async *stream() {
+        yield {
+          type: "done",
+          message: text("finished"),
+          finishReason: "stop",
+          usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 },
+        };
+        signals.send("SIGINT");
+      },
+    };
+    const r = await cli(["-p", "t", "--config", configFile], provider, { signals });
+    expect(r.code).toBe(130);
+    expect(r.stdout).toBe("finished\n");
+  });
+});
+
+describe("runCli: usage and config errors exit 2 before any request", () => {
+  test("no config file", async () => {
+    const missing = path.join(base, "none.json");
+    const r = await cli(["-p", "t", "--config", missing]);
+    expect(r.code).toBe(2);
+    expect(r.provider?.requests.length).toBe(0);
+    expect(r.stderr).toBe(
+      `sift: no config file at ${missing}; create it with baseUrl, model and apiKeyEnv\n`,
+    );
+  });
+
+  test("the default config path comes from XDG_CONFIG_HOME", async () => {
+    const r = await cli(["-p", "t"], undefined, { env: { XDG_CONFIG_HOME: base } });
+    expect(r.stderr).toContain(`no config file at ${base}/sift/config.json`);
+  });
+
+  test.each([undefined, "", "   "])(
+    "a missing or blank key (%j) names the variable",
+    async (value) => {
+      const env = value === undefined ? {} : { SIFT_TEST_KEY: value };
+      const r = await run(undefined, [], { env });
+      expect(r.code).toBe(2);
+      expect(r.stderr).toBe(
+        `sift: SIFT_TEST_KEY is not set; it should hold the API key (apiKeyEnv in ${configFile})\n`,
+      );
+    },
+  );
+
+  test("unknown config fields warn and the run goes on", async () => {
+    await writeConfig({ temperature: 0 });
+    const r = await run();
+    expect(r.code).toBe(0);
+    expect(r.stderr).toBe(`sift: warning: ${configFile}: unknown field "temperature" ignored\n`);
+  });
+
+  test("missing ripgrep exits 2", async () => {
+    const r = await run(undefined, [], {
+      rgPath: () => {
+        throw new RipgrepNotFoundError("ripgrep (rg) not found; run `bun run fetch-rg`");
+      },
+    });
+    expect(r.code).toBe(2);
+    expect(r.stderr).toBe("sift: ripgrep (rg) not found; run `bun run fetch-rg`\n");
+  });
+
+  test("a bad flag exits 2 with a pointer to --help", async () => {
+    const r = await cli(["-p", "t", "--yolo"]);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toEndWith("\nRun sift --help for usage.\n");
+  });
+
+  test("bare sift with piped stdin prints usage to stderr and exits 2", async () => {
+    const r = await cli([]);
+    expect(r.code).toBe(2);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toStartWith("sift: no prompt given\n\nUsage: sift");
+  });
+
+  test("bare sift in a terminal says interactive mode isn't available yet", async () => {
+    const r = await cli([], undefined, { stdinIsTTY: true });
+    expect(r.code).toBe(2);
+    expect(r.stderr).toBe('sift: interactive mode is not available yet; run sift -p "<prompt>"\n');
+  });
+
+  test("--help prints to stdout and exits 0", async () => {
+    const r = await cli(["--help"]);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toStartWith('Usage: sift -p "<prompt>"');
+    expect(r.stderr).toBe("");
+  });
+});

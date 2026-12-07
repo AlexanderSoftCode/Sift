@@ -36,8 +36,7 @@ export const writeFileTool = defineTool({
     "Prefer edit_file for targeted changes to existing files. " +
     "Overwriting needs a read_file of that file earlier in the session and fails if the file changed since. " +
     "Missing parent directories are created. " +
-    "Use this instead of shell redirection (`>`, `cat <<EOF`) through bash. " +
-    "Paths are relative to the working directory and cannot venture outside it.",
+    "Use this instead of shell redirection (`>`, `cat <<EOF`) through bash.",
   args: WriteFileArgs,
   execute: executeWriteFile,
 });

@@ -1,3 +1,4 @@
+import { APIError } from "../provider/errors";
 import type {
   AssistantMessage,
   Message,
@@ -15,10 +16,16 @@ export const MAX_TURNS = 50;
 export const NOT_RUN = "[cancelled: not run]";
 export const INTERRUPTED = "[cancelled: interrupted while running]";
 
+const FILTERED: RunEnd = { kind: "error", reason: "content_filter" };
+
 const ZERO_USAGE: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
 
 export function truncatedResult(tool: string): string {
   return `error: ${tool}: not run: the reply reached the output token limit, so the arguments may be cut off; retry with smaller arguments`;
+}
+
+export function filteredResult(tool: string): string {
+  return `error: ${tool}: not run: the provider's content filter stopped the reply`;
 }
 
 export function internalErrorResult(tool: string): string {
@@ -100,6 +107,9 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
       if (emitFailure) throw emitFailure.error;
       if (!signal.aborted) {
         endTurn();
+        if (err instanceof APIError && err.code === "context_length") {
+          return finish({ kind: "context_limit" });
+        }
         return finish({ kind: "error", reason: "provider", cause: err });
       }
       done = undefined;
@@ -121,12 +131,13 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
     });
 
     const calls = message.tool_calls ?? [];
+    const filtered = done.finishReason === "content_filter";
     if (calls.length === 0) {
       endTurn();
       const empty = !message.content?.trim();
-      if (done.finishReason === "length") {
+      if (done.finishReason === "length" || filtered) {
         if (!empty) messages.push(message);
-        return finish({ kind: "output_limit" });
+        return finish(filtered ? FILTERED : { kind: "output_limit" });
       }
       if (empty) return finish({ kind: "error", reason: "empty_reply" });
       messages.push(message);
@@ -137,8 +148,10 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
 
     const batch: BatchOutcome =
       done.finishReason === "length"
-        ? failTruncated(calls, emit)
-        : await runCalls(calls, registry, ctx, signal, emit);
+        ? failUnrun(calls, emit, truncatedResult, "truncated")
+        : filtered
+          ? failUnrun(calls, emit, filteredResult, "not_run")
+          : await runCalls(calls, registry, ctx, signal, emit);
 
     calls.forEach((call, i) => {
       const outcome = batch.outcomes[i] as CallOutcome;
@@ -148,6 +161,7 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
 
     if (batch.crash)
       return finish({ kind: "error", reason: "tool_crash", cause: batch.crash.cause });
+    if (filtered) return finish(FILTERED);
   }
 }
 
@@ -157,15 +171,14 @@ function withoutEmptyCalls(message: AssistantMessage): AssistantMessage {
   return rest;
 }
 
-function failTruncated(
+function failUnrun(
   calls: readonly ToolCall[],
   emit: (body: AgentEventBody) => void,
+  content: (tool: string) => string,
+  error: ToolEndError,
 ): BatchOutcome {
   const outcomes = calls.map((call) => {
-    const outcome: CallOutcome = {
-      content: truncatedResult(call.function.name),
-      error: "truncated",
-    };
+    const outcome: CallOutcome = { content: content(call.function.name), error };
     emitCall(call, outcome, emit);
     return outcome;
   });
