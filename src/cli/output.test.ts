@@ -65,10 +65,10 @@ describe("Output", () => {
   test("reply adds a missing final newline and does not redact", async () => {
     const stdout = new MemoryStream();
     const out = new Output(stdout, new MemoryStream());
-    out.redact("secret");
-    expect(await out.reply("the secret is out")).toBeUndefined();
+    out.redact("my-secret");
+    expect(await out.reply("the my-secret is out")).toBeUndefined();
     expect(await out.reply("two\n")).toBeUndefined();
-    expect(stdout.text).toBe("the secret is out\ntwo\n");
+    expect(stdout.text).toBe("the my-secret is out\ntwo\n");
   });
 
   test("EPIPE on stdout is not an error", async () => {

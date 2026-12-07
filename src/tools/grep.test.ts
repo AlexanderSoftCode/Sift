@@ -7,6 +7,7 @@ import { z } from "zod";
 import { ToolDefinition } from "../provider/types";
 import { ToolError } from "./errors";
 import { createGrepTool, executeGrep, GrepArgs, GrepError } from "./grep";
+import { ReadTracker } from "./read_tracker";
 import { resolveRipgrep } from "./ripgrep";
 import { Workspace, WorkspaceError } from "./workspace";
 
@@ -470,6 +471,35 @@ describe("executeGrep", () => {
       const err = await rejection({ pattern: "a" }, fake);
       expect(err).toBeInstanceOf(GrepError);
       expect(err.message).toBe("grep: search timed out after 10s; narrow pattern, path or glob");
+    });
+
+    test("honors ctx.signal and rejects with a non-ToolError when aborted", async () => {
+      const ready = path.join(tmp, "ready");
+      const fake = path.join(tmp, "slow-rg");
+      await writeFile(fake, `#!/bin/sh\necho ok > ${ready}\nexec sleep 30\n`);
+      await chmod(fake, 0o755);
+
+      const tool = createGrepTool(fake);
+      const ac = new AbortController();
+      const pending = tool.execute(
+        { ws, reads: new ReadTracker(), signal: ac.signal },
+        { pattern: "a" },
+      );
+
+      while (!(await Bun.file(ready).exists())) {
+        await Bun.sleep(10);
+      }
+      ac.abort(new Error("cancelled"));
+
+      let caught: unknown;
+      try {
+        await pending;
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      expect(caught).not.toBeInstanceOf(ToolError);
+      expect((caught as Error).message).toBe("cancelled");
     });
 
     describe("unreadable path", () => {

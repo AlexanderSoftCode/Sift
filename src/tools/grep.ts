@@ -71,12 +71,17 @@ export function createGrepTool(rgPath: string) {
       "Results are capped; when truncated, narrow `pattern`, `path` or `glob`. " +
       "Use this instead of running 'grep' or 'rg' through bash.",
     args: GrepArgs,
-    execute: (ctx, args) => executeGrep(rgPath, ctx.ws, args),
+    execute: (ctx, args) => executeGrep(rgPath, ctx.ws, args, ctx.signal),
     parallel: true,
   });
 }
 
-export async function executeGrep(rgPath: string, ws: Workspace, args: GrepArgs): Promise<string> {
+export async function executeGrep(
+  rgPath: string,
+  ws: Workspace,
+  args: GrepArgs,
+  signal?: AbortSignal,
+): Promise<string> {
   const mode = args.output_mode ?? "files_with_matches";
   if (args.pattern.includes("\0")) {
     throw new GrepError("grep: pattern contains a null byte");
@@ -144,6 +149,8 @@ export async function executeGrep(rgPath: string, ws: Workspace, args: GrepArgs)
       args.pattern,
     ],
     cwd,
+    RG_TIMEOUT_MS,
+    signal,
   );
 
   if (result.kind === "error") {

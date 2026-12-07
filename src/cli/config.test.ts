@@ -29,6 +29,16 @@ describe("parseConfig", () => {
     expect(parse(VALID)).toEqual({ config: { ...VALID, contextFile: true }, warnings: [] });
   });
 
+  test("trims surrounding whitespace on baseUrl, model and apiKeyEnv", () => {
+    expect(
+      parse({
+        baseUrl: "  https://api.example.com/v1  ",
+        model: " m ",
+        apiKeyEnv: "\tEXAMPLE_KEY\n",
+      }),
+    ).toEqual({ config: { ...VALID, contextFile: true }, warnings: [] });
+  });
+
   test("contextFile false is kept", () => {
     expect(parse({ ...VALID, contextFile: false }).config.contextFile).toBe(false);
   });
@@ -108,6 +118,17 @@ describe("parseConfig", () => {
       }
       expect(message).toBe(`${FILE}: baseUrl must not contain a user name or password`);
     }
+  });
+
+  test.each([
+    "https://api.example.com/v1?api-version=2024",
+    "https://api.example.com/v1?",
+    "https://api.example.com/v1#section",
+    "https://api.example.com/v1#",
+  ])("baseUrl %s is rejected for query string or fragment", (baseUrl) => {
+    expect(() => parse({ ...VALID, baseUrl })).toThrow(
+      `${FILE}: baseUrl must not contain a query string or fragment`,
+    );
   });
 
   test("a baseUrl that is not a URL is rejected", () => {
