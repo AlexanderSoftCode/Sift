@@ -26,6 +26,7 @@ const User = z.object({ role: z.literal("user"), content: z.string() });
 const Assistant = z.object({
   role: z.literal("assistant"),
   content: z.string().nullable(),
+  reasoning_content: z.string().optional(),
   tool_calls: z.array(ToolCall).optional(),
 });
 const ToolResult = z.object({

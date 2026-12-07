@@ -14,7 +14,9 @@ export class APIError extends Error {
   readonly kind: APIErrorKind;
   readonly status?: number;
   readonly retryAfterMs?: number;
+  readonly code?: string;
 
+  private readonly retryOverride?: boolean;
   constructor(
     kind: APIErrorKind,
     message: string,
@@ -22,6 +24,8 @@ export class APIError extends Error {
       status?: number;
       retryAfterMs?: number;
       cause?: unknown;
+      code?: string;
+      retryable?: boolean;
     },
   ) {
     super(message, { cause: options?.cause });
@@ -29,10 +33,12 @@ export class APIError extends Error {
     this.kind = kind;
     this.status = options?.status;
     this.retryAfterMs = options?.retryAfterMs;
+    this.code = options?.code;
+    this.retryOverride = options?.retryable;
   }
 
   get retryable(): boolean {
-    return isRetryable(this.kind);
+    return this.retryOverride ?? isRetryable(this.kind);
   }
 }
 
