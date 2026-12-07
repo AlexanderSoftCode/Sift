@@ -2,6 +2,9 @@
   "name": "sift",
   "module": "index.ts",
   "type": "module",
+  "bin": {
+    "sift": "src/cli/main.ts"
+  },
   "scripts": {
     "fetch-rg": "bun scripts/fetch-rg.ts",
     "lint": "biome lint src",

@@ -255,6 +255,13 @@ describe("bash: executor options", () => {
     });
   });
 
+  test("extra credential names are removed along with the built-in ones, without duplicates", async () => {
+    const fake = new FakeExecutor(() => result());
+    const tool = createBashTool(fake, ["MY_KEY", "OPENAI_API_KEY"]);
+    await createRegistry([tool]).dispatch(ctx, call({ command: "true" }));
+    expect(fake.calls[0]?.opts.unsetEnv).toEqual([...CREDENTIAL_ENV_NAMES, "MY_KEY"]);
+  });
+
   test("env disables pagers, prompts, editors and color and does not set CI", () => {
     expect(COMMAND_ENV).toEqual({
       PAGER: "cat",
@@ -373,6 +380,24 @@ describe("bash: with LocalExecutor", () => {
         if (value === undefined) delete process.env[name];
         else process.env[name] = value;
       }
+    }
+  });
+
+  test("commands cannot see the extra credential names passed to the tool", async () => {
+    const saved = process.env.SIFT_TEST_KEY;
+    process.env.SIFT_TEST_KEY = "secret";
+    try {
+      const tool = createBashTool(local, ["SIFT_TEST_KEY"]);
+      const out = await createRegistry([tool]).dispatch(
+        ctx,
+        call({
+          command: 'echo "[$SIFT_TEST_KEY]"',
+        }),
+      );
+      expect(out.content).toBe("[]\n[exit code 0]");
+    } finally {
+      if (saved === undefined) delete process.env.SIFT_TEST_KEY;
+      else process.env.SIFT_TEST_KEY = saved;
     }
   });
 

@@ -51,7 +51,8 @@ export const BashArgs = z.object({
 
 export type BashArgs = z.infer<typeof BashArgs>;
 
-export function createBashTool(exec: Executor) {
+export function createBashTool(exec: Executor, credentialEnvNames: readonly string[] = []) {
+  const unsetEnv = [...new Set([...CREDENTIAL_ENV_NAMES, ...credentialEnvNames])];
   return defineTool({
     name: "bash",
     description:
@@ -66,7 +67,7 @@ export function createBashTool(exec: Executor) {
       `keeps its first ${OUTPUT_HEAD_BYTES / KIB} KiB and last ${OUTPUT_TAIL_BYTES / KIB} KiB. ` +
       "The exit code is always reported.",
     args: BashArgs,
-    execute: (ctx, args) => executeBash(exec, ctx, args),
+    execute: (ctx, args) => executeBash(exec, ctx, args, unsetEnv),
   });
 }
 
@@ -74,6 +75,7 @@ export async function executeBash(
   exec: Executor,
   ctx: ToolContext,
   args: BashArgs,
+  unsetEnv: readonly string[] = CREDENTIAL_ENV_NAMES,
 ): Promise<string> {
   if (args.command.includes("\0")) {
     throw new BashError("bash: command contains a null byte");
@@ -84,7 +86,7 @@ export async function executeBash(
     result = await exec.run(args.command, {
       cwd: ctx.ws.root,
       env: COMMAND_ENV,
-      unsetEnv: CREDENTIAL_ENV_NAMES,
+      unsetEnv,
       timeoutMs,
       signal: ctx.signal,
     });

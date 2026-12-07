@@ -1,0 +1,100 @@
+import { parseArgs } from "node:util";
+
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+export class UsageError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "UsageError";
+  }
+}
+
+export type CliArgs =
+  | { readonly kind: "help" }
+  | { readonly kind: "interactive" }
+  | {
+      readonly kind: "run";
+      readonly prompt: string;
+      readonly model?: string;
+      readonly config?: string;
+      readonly noContextFile: boolean;
+      readonly date?: string;
+    };
+
+export const HELP = `Usage: sift -p "<prompt>" [options]
+
+Runs one task in the current directory. The final reply goes to stdout;
+progress, warnings and errors go to stderr.
+
+Options:
+  -p, --prompt <text>       The task to run
+  -m, --model <name>        Use this model instead of the one in the config file
+      --config <path>       Config file to read (default: $XDG_CONFIG_HOME/sift/config.json,
+                            or ~/.config/sift/config.json)
+      --no-context-file     Don't send the workspace's AGENTS.md or CLAUDE.md to the model
+      --date <YYYY-MM-DD>   Date shown to the model (default: today)
+  -h, --help                Show this help
+
+Config file (JSON):
+  { "baseUrl": "https://api.openai.com/v1", "model": "<model>", "apiKeyEnv": "OPENAI_API_KEY" }
+  The API key is read from the environment variable named by apiKeyEnv.
+  Optional: "contextFile": false, the same as --no-context-file.
+
+Exit codes:
+  0  done                    3  turn limit reached
+  1  error                   4  output token limit reached
+  2  usage or config error   5  context window exceeded
+  130, 143, 129  interrupted by SIGINT, SIGTERM or SIGHUP
+`;
+
+export function parseCliArgs(argv: readonly string[]): CliArgs {
+  let values: Record<string, string | boolean | undefined>;
+  try {
+    ({ values } = parseArgs({
+      args: [...argv],
+      options: {
+        prompt: { type: "string", short: "p" },
+        model: { type: "string", short: "m" },
+        config: { type: "string" },
+        "no-context-file": { type: "boolean" },
+        date: { type: "string" },
+        help: { type: "boolean", short: "h" },
+      },
+      strict: true,
+      allowPositionals: false,
+    }));
+  } catch (err) {
+    throw new UsageError((err as Error).message, { cause: err });
+  }
+
+  if (values.help) return { kind: "help" };
+  const prompt = values.prompt as string | undefined;
+  if (prompt === undefined) return { kind: "interactive" };
+  if (prompt.trim() === "") throw new UsageError("the prompt given to -p is empty");
+
+  const model = values.model as string | undefined;
+  if (model !== undefined && model.trim() === "") throw new UsageError("--model is empty");
+  const config = values.config as string | undefined;
+  if (config !== undefined && config === "") throw new UsageError("--config is empty");
+  const date = values.date as string | undefined;
+  if (date !== undefined && !isValidDate(date)) {
+    throw new UsageError(`--date must be a calendar date as YYYY-MM-DD, got ${date}`);
+  }
+
+  return {
+    kind: "run",
+    prompt,
+    noContextFile: values["no-context-file"] === true,
+    ...(model !== undefined ? { model } : {}),
+    ...(config !== undefined ? { config } : {}),
+    ...(date !== undefined ? { date } : {}),
+  };
+}
+
+function isValidDate(text: string): boolean {
+  const match = DATE.exec(text);
+  if (!match) return false;
+  const [, y, m, d] = match.map(Number) as [number, number, number, number];
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+}

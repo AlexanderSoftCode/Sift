@@ -23,6 +23,7 @@ import { resolveRipgrep } from "../tools/ripgrep";
 import { Workspace } from "../tools/workspace";
 import type { AgentEvent, RunResult } from "./events";
 import {
+  filteredResult,
   INTERRUPTED,
   internalErrorResult,
   MAX_TURNS,
@@ -390,6 +391,45 @@ describe("runAgent: termination", () => {
     expect(result.kind).toBe("output_limit");
     expect(result.messages).toEqual([SYSTEM, USER, text("a long answer that was cu")]);
     expect(provider.requests.length).toBe(1);
+  });
+
+  test("a content_filter stop without tool calls ends the run as error/content_filter and keeps the text", async () => {
+    const { result, provider } = await run([
+      { reply: text("partial answer"), finishReason: "content_filter" },
+    ]);
+    expect(result).toMatchObject({ kind: "error", reason: "content_filter" });
+    expect(result.messages).toEqual([SYSTEM, USER, text("partial answer")]);
+    expect(provider.requests.length).toBe(1);
+  });
+
+  test("a content_filter stop with no text appends nothing and is not empty_reply", async () => {
+    const { result } = await run([{ reply: text(""), finishReason: "content_filter" }]);
+    expect(result).toMatchObject({ kind: "error", reason: "content_filter" });
+    expect(result.messages).toEqual([SYSTEM, USER]);
+  });
+
+  test("a content_filter stop with tool calls runs none of them, answers each, and ends the run", async () => {
+    const reply = calls(toolCall("c1", "write", { v: "a" }), toolCall("c2", "echo", { v: "b" }));
+    const { result, events, provider } = await run([
+      { reply, finishReason: "content_filter" },
+      { reply: text("never requested") },
+    ]);
+    expect(log).toEqual([]);
+    expect(result).toMatchObject({ kind: "error", reason: "content_filter" });
+    expect(provider.requests.length).toBe(1);
+    expect(result.messages.slice(2)).toEqual([
+      reply,
+      toolMsg("c1", filteredResult("write")),
+      toolMsg("c2", filteredResult("echo")),
+    ]);
+    expect(filteredResult("write")).toBe(
+      "error: write: not run: the provider's content filter stopped the reply",
+    );
+    expect(toolEnds(events)).toEqual([
+      { callId: "c1", content: filteredResult("write"), error: "not_run" },
+      { callId: "c2", content: filteredResult("echo"), error: "not_run" },
+    ]);
+    expect(types(events).slice(-2)).toEqual(["turn_end", "agent_end"]);
   });
 
   test("an empty reply ends the run as error/empty_reply and appends nothing", async () => {
@@ -1078,6 +1118,26 @@ describe("runAgent: provider errors", () => {
       "turn_end",
       "agent_end",
     ]);
+  });
+
+  test("a context_length error ends the run as context_limit and appends nothing", async () => {
+    const err = new APIError("bad_request", "maximum context length exceeded", {
+      status: 400,
+      code: "context_length",
+    });
+    const { result, events } = await run([{ error: err }]);
+    expect(result.kind).toBe("context_limit");
+    expect(result.messages).toEqual([SYSTEM, USER]);
+    expect(types(events).slice(-2)).toEqual(["turn_end", "agent_end"]);
+  });
+
+  test("another bad_request stays a provider error", async () => {
+    const err = new APIError("bad_request", "invalid tools", {
+      status: 400,
+      code: "invalid_value",
+    });
+    const { result } = await run([{ error: err }]);
+    expect(result).toMatchObject({ kind: "error", reason: "provider" });
   });
 
   test("a stream that ends without a final message is a provider error", async () => {

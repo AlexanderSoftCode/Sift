@@ -7,8 +7,10 @@ export type RunEnd =
   | { readonly kind: "error"; readonly reason: "provider"; readonly cause: unknown }
   | { readonly kind: "error"; readonly reason: "empty_reply" }
   | { readonly kind: "error"; readonly reason: "tool_crash"; readonly cause: unknown }
+  | { readonly kind: "error"; readonly reason: "content_filter" }
   | { readonly kind: "turn_limit" }
-  | { readonly kind: "output_limit" };
+  | { readonly kind: "output_limit" }
+  | { readonly kind: "context_limit" };
 
 export type RunResult = RunEnd & {
   readonly messages: readonly Message[];
