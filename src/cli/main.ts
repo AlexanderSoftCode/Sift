@@ -7,6 +7,7 @@ process.exitCode = await runCli({
   cwd: process.cwd(),
   stdout: process.stdout,
   stderr: process.stderr,
+  stdin: process.stdin,
   stdinIsTTY: process.stdin.isTTY === true,
   signals: process,
   exit: (code) => process.exit(code),

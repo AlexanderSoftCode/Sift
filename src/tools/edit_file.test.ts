@@ -1033,7 +1033,17 @@ describe("executeEditFile", () => {
         ctx,
         call({ path: "a.txt", old_string: "keep", new_string: "x" }),
       );
-      expect(result).toEqual({ content: "edited a.txt (line 1)" });
+      expect(result).toEqual({
+        content: "edited a.txt (line 1)",
+        change: {
+          path: "a.txt",
+          absPath: abs("a.txt"),
+          kind: "edit",
+          before: "keep\n",
+          after: "x\n",
+          startLine: 1,
+        },
+      });
     });
   });
 });

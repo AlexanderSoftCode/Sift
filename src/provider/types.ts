@@ -55,6 +55,7 @@ export interface ModelRequest {
 
 export type ProviderEvent =
   | { readonly type: "text_delta"; readonly text: string }
+  | { readonly type: "reasoning_delta"; readonly text: string }
   | {
       readonly type: "done";
       readonly message: AssistantMessage;

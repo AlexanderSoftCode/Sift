@@ -51,6 +51,11 @@ export interface Assembled {
   readonly usage: Usage;
 }
 
+export interface PushDelta {
+  readonly text?: string;
+  readonly reasoning?: string;
+}
+
 export class StreamAssembler {
   private content = "";
   private reasoning = "";
@@ -62,18 +67,26 @@ export class StreamAssembler {
   private usage: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
 
   push(raw: unknown): string | undefined {
+    return this.pushDelta(raw).text;
+  }
+
+  pushDelta(raw: unknown): PushDelta {
     const parsed = Chunk.safeParse(raw);
     if (!parsed.success) throw invalidStream("a chunk did not have the expected shape");
     const chunk = parsed.data;
 
     let visible = "";
+    let thought = "";
     for (const choice of chunk.choices ?? []) {
       const delta = choice.delta;
       if (delta?.content) {
         this.content += delta.content;
         visible += delta.content;
       }
-      if (delta?.reasoning_content) this.reasoning += delta.reasoning_content;
+      if (delta?.reasoning_content) {
+        this.reasoning += delta.reasoning_content;
+        thought += delta.reasoning_content;
+      }
       for (const tc of delta?.tool_calls ?? []) this.pushToolCall(tc);
       if (choice.finish_reason) this.finishReason = toFinishReason(choice.finish_reason);
     }
@@ -90,7 +103,10 @@ export class StreamAssembler {
       };
     }
 
-    return visible === "" ? undefined : visible;
+    return {
+      ...(visible !== "" ? { text: visible } : {}),
+      ...(thought !== "" ? { reasoning: thought } : {}),
+    };
   }
 
   finish(): Assembled {

@@ -4,10 +4,20 @@ import { ToolError } from "./errors";
 import type { ReadTracker } from "./read_tracker";
 import type { Workspace } from "./workspace";
 
+export interface FileChange {
+  readonly path: string;
+  readonly absPath: string;
+  readonly kind: "edit" | "create" | "overwrite";
+  readonly before: string;
+  readonly after: string;
+  readonly startLine?: number;
+}
+
 export interface ToolContext {
   readonly ws: Workspace;
   readonly reads: ReadTracker;
   readonly signal?: AbortSignal;
+  readonly onFileChange?: (change: FileChange) => void;
 }
 export interface Tool<A extends z.ZodType = z.ZodType> {
   readonly name: string;
@@ -23,6 +33,7 @@ export type DispatchError = "unknown_tool" | "invalid_args" | "tool_error";
 export interface DispatchResult {
   readonly content: string;
   readonly error?: DispatchError;
+  readonly change?: FileChange;
 }
 
 export interface ToolRegistry {
@@ -96,8 +107,18 @@ export function createRegistry(tools: readonly Tool[]): ToolRegistry {
         };
       }
 
+      let change: FileChange | undefined;
+      const callCtx: ToolContext = {
+        ...ctx,
+        onFileChange(c) {
+          change = c;
+          ctx.onFileChange?.(c);
+        },
+      };
+
       try {
-        return { content: await tool.execute(ctx, parsed.data) };
+        const content = await tool.execute(callCtx, parsed.data);
+        return change ? { content, change } : { content };
       } catch (err) {
         if (err instanceof ToolError) {
           return { content: `error: ${err.message}`, error: "tool_error" };

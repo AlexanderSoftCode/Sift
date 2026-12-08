@@ -552,7 +552,17 @@ describe("executeWriteFile", () => {
 
     test("a successful write returns the summary", async () => {
       const result = await registry.dispatch(ctx, call({ path: "a.txt", content: "x\n" }));
-      expect(result).toEqual({ content: "created a.txt (1 lines)" });
+      expect(result).toEqual({
+        content: "created a.txt (1 lines)",
+        change: {
+          path: "a.txt",
+          absPath: abs("a.txt"),
+          kind: "create",
+          before: "",
+          after: "x\n",
+          startLine: 1,
+        },
+      });
     });
   });
 });

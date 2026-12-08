@@ -7,7 +7,7 @@ import type {
   ToolCall,
   Usage,
 } from "../provider/types";
-import type { ToolContext, ToolRegistry } from "../tools/registry";
+import type { FileChange, ToolContext, ToolRegistry } from "../tools/registry";
 import type { AgentEvent, AgentEventBody, RunEnd, RunResult, ToolEndError } from "./events";
 import { FifoRwLock } from "./rwlock";
 
@@ -46,6 +46,7 @@ export interface RunOptions {
 interface CallOutcome {
   readonly content: string;
   readonly error?: ToolEndError;
+  readonly change?: FileChange;
 }
 
 interface BatchOutcome {
@@ -89,10 +90,10 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
         for await (const event of provider.stream(req, signal)) {
           if (signal.aborted) break;
           if (done) throw new Error(`model stream yielded ${event.type} after its final message`);
-          if (event.type === "text_delta") {
-            text += event.text;
+          if (event.type === "text_delta" || event.type === "reasoning_delta") {
+            if (event.type === "text_delta") text += event.text;
             try {
-              emit({ type: "text_delta", text: event.text });
+              emit({ type: event.type, text: event.text });
             } catch (error) {
               emitFailure = { error };
               throw error;
@@ -215,9 +216,11 @@ async function runCalls(
       let outcome: CallOutcome;
       try {
         const result = await registry.dispatch(ctx, call);
-        outcome = result.error
-          ? { content: result.content, error: result.error }
-          : { content: result.content };
+        outcome = {
+          content: result.content,
+          ...(result.error ? { error: result.error } : {}),
+          ...(result.change ? { change: result.change } : {}),
+        };
       } catch (err) {
         if (signal.aborted) {
           outcome = { content: INTERRUPTED, error: "interrupted" };

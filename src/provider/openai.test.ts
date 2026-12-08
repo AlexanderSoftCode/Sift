@@ -310,7 +310,12 @@ describe("fixture replay", () => {
   test("DeepSeek reasoning with a reused tool-call index", async () => {
     const { provider } = setup([sse(pieces(await fixture("deepseek-reasoning-tool-call"), 29))]);
     const { events } = await run(provider);
-    expect(events.map((e) => e.type)).toEqual(["done"]);
+    expect(events.map((e) => e.type)).toEqual(["reasoning_delta", "reasoning_delta", "done"]);
+    const reasoning = events
+      .filter((e) => e.type === "reasoning_delta")
+      .map((e) => e.text)
+      .join("");
+    expect(reasoning).toBe("I should list the files first.");
     const done = final(events);
     expect(done.message).toEqual({
       role: "assistant",

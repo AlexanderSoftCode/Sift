@@ -1,5 +1,5 @@
 import type { AssistantMessage, FinishReason, Message, Usage } from "../provider/types";
-import type { DispatchError } from "../tools/registry";
+import type { DispatchError, FileChange } from "../tools/registry";
 
 export type RunEnd =
   | { readonly kind: "done" }
@@ -24,6 +24,7 @@ export type AgentEventBody =
   | { readonly type: "agent_end"; readonly result: RunResult }
   | { readonly type: "turn_start"; readonly turn: number }
   | { readonly type: "turn_end"; readonly turn: number; readonly usage: Usage }
+  | { readonly type: "reasoning_delta"; readonly text: string }
   | { readonly type: "text_delta"; readonly text: string }
   | {
       readonly type: "message_end";
@@ -42,6 +43,7 @@ export type AgentEventBody =
       readonly callId: string;
       readonly content: string;
       readonly error?: ToolEndError;
+      readonly change?: FileChange;
     };
 
 export type AgentEvent = AgentEventBody & {
