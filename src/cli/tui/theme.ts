@@ -2,6 +2,7 @@ import type { FileChange } from "../../tools/registry";
 import { computeDiff, type DiffLine } from "../diff";
 
 const RESET = "\x1b[0m";
+const NBSP = "\u00a0";
 
 export const ansi = {
   reset: RESET,
@@ -81,7 +82,7 @@ export function formatFileChange(change: FileChange, maxCols: number, maxLines =
   const out: string[] = [`  ${badge} ${link}${stats ? `  ${stats}` : ""}`];
   if (diff.hunks.length === 0) return out;
 
-  const barWidth = Math.max(20, Math.min(maxCols - 4, 108));
+  const barWidth = Math.max(20, maxCols - 4);
   let maxLineNum = 1;
   for (const hunk of diff.hunks) {
     for (const line of hunk.lines) {
@@ -92,25 +93,31 @@ export function formatFileChange(change: FileChange, maxCols: number, maxLines =
   const numWidth = Math.max(3, String(maxLineNum).length);
 
   let rendered = 0;
+  let shownLines = 0;
   let totalDiffLines = 0;
   for (const hunk of diff.hunks) totalDiffLines += hunk.lines.length;
 
-  for (let h = 0; h < diff.hunks.length; h++) {
+  outer: for (let h = 0; h < diff.hunks.length; h++) {
     const hunk = diff.hunks[h];
     if (!hunk) continue;
-    if (h > 0 && rendered < maxLines) {
+    if (h > 0) {
+      if (rendered + 1 >= maxLines) break;
       out.push(`  ${ansi.subtle(`${" ".repeat(numWidth)} ···`)}`);
       rendered++;
     }
     for (const line of hunk.lines) {
-      if (rendered >= maxLines) break;
-      out.push(`  ${renderDiffLine(line, numWidth, barWidth)}`);
-      rendered++;
+      let rows = renderDiffLine(line, numWidth, barWidth);
+      if (rendered + rows.length > maxLines) {
+        if (shownLines > 0) break outer;
+        rows = rows.slice(0, maxLines);
+      }
+      out.push(...rows.map((row) => `  ${row}`));
+      rendered += rows.length;
+      shownLines++;
     }
-    if (rendered >= maxLines) break;
   }
 
-  const remaining = totalDiffLines - rendered;
+  const remaining = totalDiffLines - shownLines;
   if (remaining > 0) {
     out.push(`  ${ansi.muted(`… +${remaining} more diff line${remaining === 1 ? "" : "s"}`)}`);
   }
@@ -118,29 +125,48 @@ export function formatFileChange(change: FileChange, maxCols: number, maxLines =
   return out;
 }
 
-function renderDiffLine(line: DiffLine, numWidth: number, barWidth: number): string {
+/** One diff line as rows: the number on the first row only, the +/- sign and background on every row. */
+function renderDiffLine(line: DiffLine, numWidth: number, barWidth: number): string[] {
   const num = line.kind === "remove" ? line.oldLine : (line.newLine ?? line.oldLine);
   const gutter = String(num ?? "").padStart(numWidth, " ");
-  const expanded = line.text.replaceAll("\t", "  ");
-  const prefixWidth = numWidth + 4; // ` 12 + `
-  const contentMax = Math.max(8, barWidth - prefixWidth);
-  const clipped = clipPlain(expanded, contentMax);
+  const blank = " ".repeat(numWidth);
+  const contentMax = Math.max(8, barWidth - numWidth - 4);
+  const rows = wrapCode(stripControl(line.text), contentMax);
 
-  if (line.kind === "add") {
-    const body = ` ${gutter} + ${clipped}`;
-    const pad = Math.max(0, barWidth - Bun.stringWidth(body));
-    return `\x1b[48;2;18;54;32m\x1b[38;2;110;210;145m ${gutter} \x1b[1;38;2;134;239;172m+\x1b[22m \x1b[38;2;187;247;208m${clipped}${" ".repeat(pad)}${RESET}`;
+  if (line.kind === "context") {
+    return rows.map(
+      (row, i) => `${ansi.subtle(` ${i === 0 ? gutter : blank}  `)} ${ansi.muted(row)}`,
+    );
   }
-  if (line.kind === "remove") {
-    const body = ` ${gutter} - ${clipped}`;
-    const pad = Math.max(0, barWidth - Bun.stringWidth(body));
-    return `\x1b[48;2;64;22;28m\x1b[38;2;215;125;135m ${gutter} \x1b[1;38;2;252;165;165m-\x1b[22m \x1b[38;2;254;205;211m${clipped}${" ".repeat(pad)}${RESET}`;
-  }
-  return `${ansi.subtle(` ${gutter}  `)} ${ansi.muted(clipped)}`;
+  const [bg, numFg, signFg, textFg, sign] =
+    line.kind === "add"
+      ? ["48;2;18;54;32", "38;2;110;210;145", "1;38;2;134;239;172", "38;2;187;247;208", "+"]
+      : ["48;2;64;22;28", "38;2;215;125;135", "1;38;2;252;165;165", "38;2;254;205;211", "-"];
+  return rows.map((row, i) => {
+    const pad = Math.max(0, barWidth - numWidth - 4 - Bun.stringWidth(row));
+    return `\x1b[${bg}m\x1b[${numFg}m ${i === 0 ? gutter : blank} \x1b[${signFg}m${sign}\x1b[22m \x1b[${textFg}m${row}${" ".repeat(pad)}${RESET}`;
+  });
 }
 
-function clipPlain(text: string, maxCols: number): string {
-  if (Bun.stringWidth(text) <= maxCols) return text;
-  if (maxCols <= 1) return "…";
-  return `${Bun.sliceAnsi(text, 0, maxCols - 1)}…`;
+/** Wrap at spaces (mid-word only for words longer than a row), keeping the first row's indentation. */
+function wrapCode(text: string, width: number): string[] {
+  if (Bun.stringWidth(text) <= width) return [text];
+  const lead = /^ */.exec(text)?.[0].length ?? 0;
+  return Bun.wrapAnsi(`${NBSP.repeat(lead)}${text.slice(lead)}`, width, {
+    hard: true,
+    wordWrap: true,
+  })
+    .split("\n")
+    .map((row) => row.replaceAll(NBSP, " "));
+}
+
+/** Expand tabs and drop control bytes, which have no cell width and would desync the screen. */
+export function stripControl(text: string): string {
+  let out = "";
+  for (const ch of text) {
+    const code = ch.charCodeAt(0);
+    if (ch === "\t") out += "  ";
+    else if (ch === "\n" || (code >= 0x20 && code !== 0x7f)) out += ch;
+  }
+  return out;
 }

@@ -48,6 +48,16 @@ export class TestScreen implements TerminalOutput {
     );
   }
 
+  /** Scrollback followed by the visible rows, read at one instant so a redraw can't land between them. */
+  async lines(): Promise<string[]> {
+    await this.pending;
+    const buf = this.term.buffer.active;
+    return Array.from(
+      { length: buf.baseY + this.term.rows },
+      (_, i) => buf.getLine(i)?.translateToString(true) ?? "",
+    );
+  }
+
   /** Every line that has scrolled off the top, oldest first. */
   async scrollback(): Promise<string[]> {
     await this.pending;
