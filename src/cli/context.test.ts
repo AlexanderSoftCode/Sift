@@ -10,9 +10,15 @@ import {
   type ContextFile,
   loadContextFile,
   localDate,
+  ONE_SHOT_NOTICE,
 } from "./context";
 
-const ENV = { os: "linux x64", workspace: "/work/repo", date: "2026-12-06" };
+const ENV = {
+  os: "linux x64",
+  workspace: "/work/repo",
+  date: "2026-12-06",
+  mode: "one-shot" as const,
+};
 
 let base: string;
 let root: string;
@@ -162,7 +168,7 @@ describe("loadContextFile", () => {
 describe("buildContextMessage", () => {
   test("without a file: environment, then the prompt", () => {
     expect(buildContextMessage(undefined, ENV, "fix the test")).toBe(
-      "<environment>\nOS: linux x64\nWorkspace: /work/repo\nDate: 2026-12-06\n</environment>\n\nfix the test",
+      `<environment>\nOS: linux x64\nWorkspace: /work/repo\nDate: 2026-12-06\n${ONE_SHOT_NOTICE}\n</environment>\n\nfix the test`,
     );
   });
 
@@ -178,8 +184,14 @@ describe("buildContextMessage", () => {
         "The repository's AGENTS.md. Follow it where it applies; the user's request takes precedence if they conflict.\n\n" +
         "Use bun.\n" +
         "</project_instructions>\n\n" +
-        "<environment>\nOS: linux x64\nWorkspace: /work/repo\nDate: 2026-12-06\n</environment>\n\n" +
+        `<environment>\nOS: linux x64\nWorkspace: /work/repo\nDate: 2026-12-06\n${ONE_SHOT_NOTICE}\n</environment>\n\n` +
         "task",
+    );
+  });
+
+  test("interactive mode adds no mode line", () => {
+    expect(buildContextMessage(undefined, { ...ENV, mode: "interactive" }, "t")).toBe(
+      "<environment>\nOS: linux x64\nWorkspace: /work/repo\nDate: 2026-12-06\n</environment>\n\nt",
     );
   });
 

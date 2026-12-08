@@ -3,6 +3,9 @@ import { WorkspaceError, type Workspace } from "../tools/workspace";
 
 export const CONTEXT_FILE_NAMES = ["AGENTS.md", "CLAUDE.md"] as const;
 export const CONTEXT_FILE_MAX_BYTES = 32 * 1024;
+export const ONE_SHOT_NOTICE =
+  "Mode: one-shot. The user can't reply, so don't end with a question or an offer of further help: " +
+  "finish the task, or explain what you need to continue.";
 
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true });
 
@@ -17,6 +20,7 @@ export interface Environment {
   readonly os: string;
   readonly workspace: string;
   readonly date: string;
+  readonly mode: "one-shot" | "interactive";
 }
 
 export async function loadContextFile(
@@ -93,8 +97,9 @@ export function buildContextMessage(
         `${body}${notice}</project_instructions>`,
     );
   }
+  const modeLine = env.mode === "one-shot" ? `${ONE_SHOT_NOTICE}\n` : "";
   parts.push(
-    `<environment>\nOS: ${env.os}\nWorkspace: ${env.workspace}\nDate: ${env.date}\n</environment>`,
+    `<environment>\nOS: ${env.os}\nWorkspace: ${env.workspace}\nDate: ${env.date}\n${modeLine}</environment>`,
   );
   parts.push(prompt);
   return parts.join("\n\n");

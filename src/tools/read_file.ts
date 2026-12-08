@@ -39,7 +39,7 @@ export const readFileTool = defineTool({
   description:
     "Read file contents and return as numbered lines. " +
     "Large files are capped; use `offset` and `limit` to page through sections when reading large files. " +
-    "Use this instead of running 'cat' through bash. Use `grep` to search inside files.",
+    "Use this instead of running 'cat', 'head' or 'tail' through bash. Use `grep` to search inside files.",
   args: ReadFileArgs,
   execute: executeReadFile,
   parallel: true,

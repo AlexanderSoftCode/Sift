@@ -7,6 +7,7 @@ import { APIError } from "../provider/errors";
 import { calls, type Script, ScriptedProvider, text, toolCall } from "../provider/scripted";
 import type { Provider } from "../provider/types";
 import { RipgrepNotFoundError, resolveRipgrep } from "../tools/ripgrep";
+import { ONE_SHOT_NOTICE } from "./context";
 import type { CancelSignal } from "./exit";
 import { SYSTEM_PROMPT } from "./prompt";
 import { type CliOptions, type ProviderSettings, runCli, type SignalSource } from "./run";
@@ -130,7 +131,7 @@ describe("runCli: a successful run", () => {
       { role: "system", content: SYSTEM_PROMPT },
       {
         role: "user",
-        content: `<environment>\nOS: ${process.platform} ${process.arch}\nWorkspace: ${root}\nDate: 2026-12-06\n</environment>\n\ndo it`,
+        content: `<environment>\nOS: ${process.platform} ${process.arch}\nWorkspace: ${root}\nDate: 2026-12-06\n${ONE_SHOT_NOTICE}\n</environment>\n\ndo it`,
       },
     ]);
   });

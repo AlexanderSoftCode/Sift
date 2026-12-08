@@ -149,6 +149,7 @@ export async function runCli(opts: CliOptions): Promise<number> {
                 os: `${process.platform} ${process.arch}`,
                 workspace: common.ws.root,
                 date: common.date,
+                mode: "one-shot",
               },
               args.prompt,
             ),
