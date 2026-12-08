@@ -84,3 +84,86 @@ describe("formatFileChange", () => {
     expect(plain).toContain("+ const c = 4;");
   });
 });
+
+describe("renderMarkdown block layout", () => {
+  const plain = (md: string, cols = 60) =>
+    Bun.stripANSI(renderMarkdown(md, { workspaceRoot: "/repo", cols })).split("\n");
+
+  test("nested list items start on their own row and wrap under their own text", () => {
+    const out = plain(
+      "- `src/inventory.ts`\n  - a nested item long enough to wrap past the sixty column terminal edge\n- next",
+    );
+    expect(out[0]).toBe("  • src/inventory.ts");
+    expect(out[1]).toStartWith("    • a nested item");
+    expect(out[2]).toStartWith("      ");
+    expect(out.at(-1)).toBe("  • next");
+    for (const line of out) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(58);
+  });
+
+  test("ordered lists keep their numbers", () => {
+    expect(plain("3. three\n4. four")).toEqual(["  3. three", "  4. four"]);
+  });
+
+  test("tables render as aligned columns without raw pipes", () => {
+    expect(plain("| Name | Qty |\n|:--|--:|\n| apple | 3 |\n")).toEqual([
+      "  Name  │ Qty",
+      "  ──────┼────",
+      "  apple │   3",
+    ]);
+  });
+
+  test("long fenced code lines wrap inside the right padding and tabs expand", () => {
+    const out = plain(`\`\`\`\n${"x".repeat(80)}\n\tindented\n\`\`\``);
+    for (const line of out) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(58);
+    expect(
+      out
+        .filter((l) => l.includes("x"))
+        .join("")
+        .replaceAll(/[ │]/g, ""),
+    ).toBe("x".repeat(80));
+    expect(out).toContain("  │   indented");
+  });
+});
+
+describe("formatFileChange wrapping", () => {
+  const change = (before: string, after: string) => ({
+    path: "a.ts",
+    absPath: "/repo/a.ts",
+    kind: "edit" as const,
+    before,
+    after,
+  });
+  const plain = (lines: string[]) => lines.map((l) => Bun.stripANSI(l));
+
+  test("long lines wrap at spaces inside the 2-col padding, at any width", () => {
+    const sentence = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ");
+    for (const cols of [60, 200]) {
+      const out = plain(formatFileChange(change("old\n", `${sentence}\n`), cols));
+      for (const line of out) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(cols - 2);
+      const added = out.filter((l) => /^ {2} {3,}\d* \+ /.test(l) && !l.includes("old"));
+      const text = added.map((l) => l.replace(/^ {2} *\d* \+ /, "").trimEnd()).join(" ");
+      expect(text).toBe(sentence);
+      expect(out.some((l) => l.endsWith("…"))).toBe(false);
+    }
+  });
+
+  test("the line number shows on the first row only; the sign and background repeat", () => {
+    const long = `    ${Array.from({ length: 30 }, (_, i) => `token${i}`).join(" ")}`;
+    const raw = formatFileChange(change(`${long}\n`, "short\n"), 60);
+    const removed = raw.filter((l) => l.includes("\x1b[48;2;64;22;28m"));
+    expect(removed.length).toBeGreaterThan(1);
+    const rows = plain(removed);
+    expect(rows[0]).toMatch(/^ {2} {3}1 - {5}token0 /);
+    for (const row of rows.slice(1)) expect(row).toMatch(/^ {2} {4} - token/);
+  });
+
+  test("the row budget never cuts a line partway", () => {
+    const line = (n: number) => `line${n} ${"x ".repeat(40)}`.trimEnd();
+    const after = Array.from({ length: 10 }, (_, i) => line(i)).join("\n");
+    const out = plain(formatFileChange(change("", `${after}\n`), 60, 7));
+    const body = out.slice(1, -1);
+    expect(body).toHaveLength(6);
+    expect(body.filter((l) => /\d \+ line/.test(l))).toHaveLength(3);
+    expect(out.at(-1)).toBe("  … +7 more diff lines");
+  });
+});
