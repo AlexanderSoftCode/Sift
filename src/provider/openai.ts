@@ -82,7 +82,7 @@ export class OpenAICompatProvider implements Provider {
       let yielded = false;
       try {
         for await (const event of this.attempt(body, apiKey, signal)) {
-          yielded = true;
+          if (event.type !== "reasoning_delta") yielded = true;
           yield event;
         }
         return;
@@ -179,10 +179,16 @@ export class OpenAICompatProvider implements Provider {
       for await (const data of readSSE(res.body, armIdle)) {
         if (signal.aborted) throw cancelled(signal);
         if (data === "[DONE]") break;
-        const text = assembler.push(parseChunk(data));
-        if (text !== undefined) {
+        const delta = assembler.pushDelta(parseChunk(data));
+        if (delta.reasoning !== undefined) {
           clearTimeout(timer);
-          yield { type: "text_delta", text };
+          yield { type: "reasoning_delta", text: delta.reasoning };
+          if (signal.aborted) throw cancelled(signal);
+          armIdle();
+        }
+        if (delta.text !== undefined) {
+          clearTimeout(timer);
+          yield { type: "text_delta", text: delta.text };
           if (signal.aborted) throw cancelled(signal);
           armIdle();
         }

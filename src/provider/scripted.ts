@@ -9,6 +9,8 @@ import type {
 } from "./types";
 
 export interface ScriptStep {
+  /** Streamed as reasoning_delta events before chunks */
+  readonly reasoningChunks?: readonly string[];
   /** Streamed as text_delta events before the step ends */
   readonly chunks?: readonly string[];
   readonly reply?: AssistantMessage;
@@ -36,6 +38,11 @@ export class ScriptedProvider implements Provider {
     const step = typeof this.script === "function" ? this.script(index, req) : this.script[index];
     if (!step) throw new Error(`ScriptedProvider: no step for request ${index}`);
 
+    for (const text of step.reasoningChunks ?? []) {
+      signal.throwIfAborted();
+      await Promise.resolve();
+      yield { type: "reasoning_delta", text };
+    }
     for (const text of step.chunks ?? []) {
       signal.throwIfAborted();
       await Promise.resolve();

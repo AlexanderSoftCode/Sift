@@ -8,12 +8,13 @@ import { ReadTracker } from "../tools/read_tracker";
 import { createRegistry } from "../tools/registry";
 import { RipgrepNotFoundError, resolveRipgrep } from "../tools/ripgrep";
 import { Workspace } from "../tools/workspace";
-import { HELP, parseCliArgs, UsageError } from "./args";
+import { type CommonOptions, HELP, parseCliArgs, UsageError } from "./args";
 import { ConfigError, defaultConfigPath, loadConfig } from "./config";
 import { buildContextMessage, localDate, loadContextFile } from "./context";
 import { type CancelSignal, EXIT, exitCodeFor, SIGNAL_NUMBERS } from "./exit";
 import { Output, type OutputStream, Renderer } from "./output";
 import { SYSTEM_PROMPT } from "./prompt";
+import type { InteractiveInput, InteractiveOptions } from "./tui/interactive";
 
 export interface SignalSource {
   on(signal: CancelSignal, listener: () => void): unknown;
@@ -32,6 +33,7 @@ export interface CliOptions {
   readonly cwd: string;
   readonly stdout: OutputStream;
   readonly stderr: OutputStream;
+  readonly stdin?: InteractiveInput;
   readonly stdinIsTTY: boolean;
   readonly signals: SignalSource;
   /** Called on a second signal, to stop at once */
@@ -39,6 +41,7 @@ export interface CliOptions {
   readonly now?: () => Date;
   readonly createProvider?: (settings: ProviderSettings) => Provider;
   readonly rgPath?: () => string;
+  readonly runInteractive?: (opts: InteractiveOptions) => Promise<number>;
 }
 
 export async function runCli(opts: CliOptions): Promise<number> {
@@ -56,12 +59,48 @@ export async function runCli(opts: CliOptions): Promise<number> {
     return (await out.reply(HELP.trimEnd())) ? EXIT.error : EXIT.ok;
   }
   if (args.kind === "interactive") {
-    out.info(
-      opts.stdinIsTTY
-        ? 'sift: interactive mode is not available yet; run sift -p "<prompt>"'
-        : `sift: no prompt given\n\n${HELP.trimEnd()}`,
-    );
-    return EXIT.usage;
+    if (!opts.stdinIsTTY) {
+      out.info(`sift: no prompt given\n\n${HELP.trimEnd()}`);
+      return EXIT.usage;
+    }
+    const configPath = args.config ?? defaultConfigPath(opts.env);
+    let common: Awaited<ReturnType<typeof prepareCommon>>;
+    try {
+      common = await prepareCommon(args, configPath, opts, out, false);
+    } catch (err) {
+      if (err instanceof ConfigError || err instanceof RipgrepNotFoundError) {
+        out.info(`sift: ${err.message}`);
+        return EXIT.usage;
+      }
+      throw err;
+    }
+    const launch = opts.runInteractive ?? (await import("./tui/interactive")).runInteractive;
+    const resizeTarget = opts.stdout as {
+      on?: (event: string, fn: () => void) => unknown;
+      off?: (event: string, fn: () => void) => unknown;
+    };
+    return await launch({
+      workspace: common.ws,
+      reads: new ReadTracker(),
+      registry: common.registry,
+      createProvider: common.createProvider,
+      initialModel: common.initialModel,
+      ...(common.contextFile ? { contextFile: common.contextFile } : {}),
+      date: common.date,
+      out,
+      stdout: opts.stdout,
+      stdin: opts.stdin ?? process.stdin,
+      signals: opts.signals,
+      warnings: common.warnings,
+      ...(resizeTarget.on && resizeTarget.off
+        ? {
+            onResize(listener: () => void) {
+              resizeTarget.on?.("resize", listener);
+              return () => resizeTarget.off?.("resize", listener);
+            },
+          }
+        : {}),
+    });
   }
 
   const controller = new AbortController();
@@ -82,9 +121,9 @@ export async function runCli(opts: CliOptions): Promise<number> {
 
   try {
     const configPath = args.config ?? defaultConfigPath(opts.env);
-    let setup: Awaited<ReturnType<typeof prepare>>;
+    let common: Awaited<ReturnType<typeof prepareCommon>>;
     try {
-      setup = await prepare(args, configPath, opts, out);
+      common = await prepareCommon(args, configPath, opts, out, true);
     } catch (err) {
       if (err instanceof ConfigError || err instanceof RipgrepNotFoundError) {
         out.info(`sift: ${err.message}`);
@@ -97,7 +136,24 @@ export async function runCli(opts: CliOptions): Promise<number> {
     let result: RunResult;
     try {
       result = await runAgent({
-        ...setup,
+        provider: common.createProvider(common.initialModel),
+        registry: common.registry,
+        ctx: { ws: common.ws, reads: new ReadTracker() },
+        messages: [
+          { role: "system" as const, content: SYSTEM_PROMPT },
+          {
+            role: "user" as const,
+            content: buildContextMessage(
+              common.contextFile,
+              {
+                os: `${process.platform} ${process.arch}`,
+                workspace: common.ws.root,
+                date: common.date,
+              },
+              args.prompt,
+            ),
+          },
+        ],
         emit: renderer.emit,
         signal: controller.signal,
       });
@@ -122,14 +178,18 @@ export async function runCli(opts: CliOptions): Promise<number> {
   }
 }
 
-async function prepare(
-  args: Extract<ReturnType<typeof parseCliArgs>, { kind: "run" }>,
+async function prepareCommon(
+  args: CommonOptions,
   configPath: string,
   opts: CliOptions,
   out: Output,
+  logWarnings: boolean,
 ) {
-  const { config, warnings } = await loadConfig(configPath);
-  for (const warning of warnings) out.info(`sift: warning: ${warning}`);
+  const { config, warnings: configWarnings } = await loadConfig(configPath);
+  const warnings = [...configWarnings];
+  if (logWarnings) {
+    for (const warning of configWarnings) out.info(`sift: warning: ${warning}`);
+  }
 
   const apiKey = opts.env[config.apiKeyEnv]?.trim() ?? "";
   if (apiKey === "") {
@@ -144,17 +204,24 @@ async function prepare(
   const contextFile =
     args.noContextFile || !config.contextFile
       ? undefined
-      : await loadContextFile(ws, (message) => out.info(`sift: warning: ${message}`));
+      : await loadContextFile(ws, (message) => {
+          warnings.push(message);
+          if (logWarnings) out.info(`sift: warning: ${message}`);
+        });
   const date = args.date ?? localDate((opts.now ?? (() => new Date()))());
+  const initialModel = args.model ?? config.model;
 
-  const settings = { baseUrl: config.baseUrl, model: args.model ?? config.model, apiKey };
-  const provider = opts.createProvider
-    ? opts.createProvider(settings)
-    : new OpenAICompatProvider({
-        baseUrl: settings.baseUrl,
-        model: settings.model,
-        getApiKey: () => apiKey,
-      });
+  const createProvider = (model: string): Provider => {
+    const settings: ProviderSettings = { baseUrl: config.baseUrl, model, apiKey };
+    return opts.createProvider
+      ? opts.createProvider(settings)
+      : new OpenAICompatProvider({
+          baseUrl: settings.baseUrl,
+          model: settings.model,
+          getApiKey: () => apiKey,
+        });
+  };
+
   const registry = createRegistry(
     createTools({
       rgPath,
@@ -163,22 +230,7 @@ async function prepare(
     }),
   );
 
-  return {
-    provider,
-    registry,
-    ctx: { ws, reads: new ReadTracker() },
-    messages: [
-      { role: "system" as const, content: SYSTEM_PROMPT },
-      {
-        role: "user" as const,
-        content: buildContextMessage(
-          contextFile,
-          { os: `${process.platform} ${process.arch}`, workspace: ws.root, date },
-          args.prompt,
-        ),
-      },
-    ],
-  };
+  return { ws, contextFile, date, initialModel, createProvider, registry, warnings };
 }
 
 function describeEnd(end: RunEnd): string | undefined {

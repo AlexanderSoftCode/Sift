@@ -8,9 +8,10 @@ import { calls, type Script, ScriptedProvider, text, toolCall } from "../provide
 import type { Provider } from "../provider/types";
 import { RipgrepNotFoundError, resolveRipgrep } from "../tools/ripgrep";
 import type { CancelSignal } from "./exit";
-import { MemoryStream } from "./test_streams";
 import { SYSTEM_PROMPT } from "./prompt";
 import { type CliOptions, type ProviderSettings, runCli, type SignalSource } from "./run";
+import { MemoryStream } from "./test_streams";
+import type { InteractiveOptions } from "./tui/interactive";
 
 const KEY = "sk-test-0123456789";
 
@@ -406,16 +407,24 @@ describe("runCli: usage and config errors exit 2 before any request", () => {
     expect(r.stderr).toStartWith("sift: no prompt given\n\nUsage: sift");
   });
 
-  test("bare sift in a terminal says interactive mode isn't available yet", async () => {
-    const r = await cli([], undefined, { stdinIsTTY: true });
-    expect(r.code).toBe(2);
-    expect(r.stderr).toBe('sift: interactive mode is not available yet; run sift -p "<prompt>"\n');
+  test("bare sift in a terminal launches interactive mode with prepared options", async () => {
+    let launched: InteractiveOptions | undefined;
+    const r = await cli(["--config", configFile, "-m", "interactive-model"], undefined, {
+      stdinIsTTY: true,
+      runInteractive: async (opts) => {
+        launched = opts;
+        return 0;
+      },
+    });
+    expect(r.code).toBe(0);
+    expect(launched?.initialModel).toBe("interactive-model");
+    expect(launched?.workspace.root).toBe(root);
   });
 
   test("--help prints to stdout and exits 0", async () => {
     const r = await cli(["--help"]);
     expect(r.code).toBe(0);
-    expect(r.stdout).toStartWith('Usage: sift -p "<prompt>"');
+    expect(r.stdout).toStartWith("Usage: sift");
     expect(r.stderr).toBe("");
   });
 });

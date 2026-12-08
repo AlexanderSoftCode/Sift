@@ -47,6 +47,7 @@ export async function executeWriteFile(ctx: ToolContext, args: WriteFileArgs): P
   const info = await statIfExists(file);
 
   let bytes: Uint8Array;
+  let before = "";
   if (info) {
     if (!info.isFile()) {
       throw new WriteFileError(`write_file: ${rel} is not a file`);
@@ -65,6 +66,7 @@ export async function executeWriteFile(ctx: ToolContext, args: WriteFileArgs): P
 
     const old = await readBytes(file, rel, "write_file", WriteFileError);
     const oldText = decodeUtf8(old, rel, "write_file", WriteFileError);
+    before = oldText;
     bytes = ENCODER.encode(matchExisting(args.content, old, oldText));
     if (Bun.deepEquals(bytes, old)) {
       return `[no changes: ${rel} already has this content]`;
@@ -82,6 +84,14 @@ export async function executeWriteFile(ctx: ToolContext, args: WriteFileArgs): P
     }
   }
   await writeText(ctx, abs, rel, bytes, "write_file", WriteFileError);
+  ctx.onFileChange?.({
+    path: rel,
+    absPath: abs,
+    kind: info ? "overwrite" : "create",
+    before,
+    after: args.content,
+    startLine: 1,
+  });
 
   const note = created ? `\n[created directory ${path.dirname(rel)}]` : "";
   return `${info ? "overwrote" : "created"} ${rel} (${countLines(args.content)} lines)${note}`;

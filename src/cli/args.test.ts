@@ -42,15 +42,20 @@ describe("parseCliArgs", () => {
     expect(parseCliArgs(["-p", "t", "--help"])).toEqual({ kind: "help" });
   });
 
-  test("no -p means interactive", () => {
-    expect(parseCliArgs([])).toEqual({ kind: "interactive" });
-    expect(parseCliArgs(["-m", "x"])).toEqual({ kind: "interactive" });
+  test("no -p means interactive and preserves common options", () => {
+    expect(parseCliArgs([])).toEqual({ kind: "interactive", noContextFile: false });
+    expect(parseCliArgs(["-m", "x", "--no-context-file"])).toEqual({
+      kind: "interactive",
+      model: "x",
+      noContextFile: true,
+    });
   });
 
   test.each([
     [["-p", ""], "the prompt given to -p is empty"],
     [["-p", "  \n"], "the prompt given to -p is empty"],
     [["-p", "t", "-m", " "], "--model is empty"],
+    [["-m", " "], "--model is empty"],
     [["-p", "t", "--config", ""], "--config is empty"],
   ])("%j is a usage error", (argv, message) => {
     expect(() => parseCliArgs(argv)).toThrow(new UsageError(message));

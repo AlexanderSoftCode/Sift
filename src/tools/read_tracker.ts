@@ -16,4 +16,7 @@ export class ReadTracker {
     }
     return "current";
   }
+  clear(): void {
+    this.stamps.clear();
+  }
 }

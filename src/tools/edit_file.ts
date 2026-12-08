@@ -89,7 +89,16 @@ export async function executeEditFile(ctx: ToolContext, args: EditFileArgs): Pro
   ]);
   const encoded = ENCODER.encode(hasBom(bytes) ? BOM + updated : updated);
   await writeText(ctx, abs, rel, encoded, "edit_file", EditFileError);
-  return `edited ${rel} (line ${lineAt(view, start)})`;
+  const startLine = lineAt(view, start);
+  ctx.onFileChange?.({
+    path: rel,
+    absPath: abs,
+    kind: "edit",
+    before: original,
+    after: updated,
+    startLine,
+  });
+  return `edited ${rel} (line ${startLine})`;
 }
 
 export function findOccurrences(haystack: string, needle: string): number[] {

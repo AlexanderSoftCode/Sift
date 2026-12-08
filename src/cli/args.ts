@@ -9,25 +9,27 @@ export class UsageError extends Error {
   }
 }
 
+export interface CommonOptions {
+  readonly model?: string;
+  readonly config?: string;
+  readonly noContextFile: boolean;
+  readonly date?: string;
+}
+
 export type CliArgs =
   | { readonly kind: "help" }
-  | { readonly kind: "interactive" }
-  | {
-      readonly kind: "run";
-      readonly prompt: string;
-      readonly model?: string;
-      readonly config?: string;
-      readonly noContextFile: boolean;
-      readonly date?: string;
-    };
+  | ({ readonly kind: "interactive" } & CommonOptions)
+  | ({ readonly kind: "run"; readonly prompt: string } & CommonOptions);
 
-export const HELP = `Usage: sift -p "<prompt>" [options]
+export const HELP = `Usage: sift [options]
+       sift -p "<prompt>" [options]
 
-Runs one task in the current directory. The final reply goes to stdout;
-progress, warnings and errors go to stderr.
+Without -p in a terminal, starts an interactive session in the current directory.
+With -p, runs one task: the final reply goes to stdout; progress, warnings and
+errors go to stderr.
 
 Options:
-  -p, --prompt <text>       The task to run
+  -p, --prompt <text>       Run a single task non-interactively
   -m, --model <name>        Use this model instead of the one in the config file
       --config <path>       Config file to read (default: $XDG_CONFIG_HOME/sift/config.json,
                             or ~/.config/sift/config.json)
@@ -68,9 +70,6 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
   }
 
   if (values.help) return { kind: "help" };
-  const prompt = values.prompt as string | undefined;
-  if (prompt === undefined) return { kind: "interactive" };
-  if (prompt.trim() === "") throw new UsageError("the prompt given to -p is empty");
 
   const model = values.model as string | undefined;
   if (model !== undefined && model.trim() === "") throw new UsageError("--model is empty");
@@ -81,14 +80,18 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
     throw new UsageError(`--date must be a calendar date as YYYY-MM-DD, got ${date}`);
   }
 
-  return {
-    kind: "run",
-    prompt,
+  const common: CommonOptions = {
     noContextFile: values["no-context-file"] === true,
     ...(model !== undefined ? { model } : {}),
     ...(config !== undefined ? { config } : {}),
     ...(date !== undefined ? { date } : {}),
   };
+
+  const prompt = values.prompt as string | undefined;
+  if (prompt === undefined) return { kind: "interactive", ...common };
+  if (prompt.trim() === "") throw new UsageError("the prompt given to -p is empty");
+
+  return { kind: "run", prompt, ...common };
 }
 
 function isValidDate(text: string): boolean {
