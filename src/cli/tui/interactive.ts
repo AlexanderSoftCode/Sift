@@ -183,6 +183,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
                   os: `${process.platform} ${process.arch}`,
                   workspace: opts.workspace.root,
                   date: opts.date,
+                  mode: "interactive",
                 },
                 prompt,
               ),
