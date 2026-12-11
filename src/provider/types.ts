@@ -28,6 +28,7 @@ const Assistant = z.object({
   content: z.string().nullable(),
   reasoning_content: z.string().optional(),
   tool_calls: z.array(ToolCall).optional(),
+  responsesItems: z.array(z.unknown()).optional(),
 });
 const ToolResult = z.object({
   role: z.literal("tool"),

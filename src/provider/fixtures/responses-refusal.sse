@@ -1,0 +1,21 @@
+event: response.created
+data: {"type":"response.created","response":{"id":"resp_1","object":"response","created_at":1765190000,"status":"in_progress","model":"gpt-test","output":[],"store":false,"incomplete_details":null,"error":null},"sequence_number":0}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"msg_r","status":"in_progress","role":"assistant","content":[]},"sequence_number":1}
+
+event: response.refusal.delta
+data: {"type":"response.refusal.delta","item_id":"msg_r","output_index":0,"content_index":0,"delta":"I can't ","sequence_number":2}
+
+event: response.refusal.delta
+data: {"type":"response.refusal.delta","item_id":"msg_r","output_index":0,"content_index":0,"delta":"help with that.","sequence_number":3}
+
+event: response.refusal.done
+data: {"type":"response.refusal.done","item_id":"msg_r","output_index":0,"content_index":0,"refusal":"I can't help with that.","sequence_number":4}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"msg_r","status":"completed","role":"assistant","content":[{"type":"refusal","refusal":"I can't help with that."}]},"sequence_number":5}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"resp_1","object":"response","created_at":1765190000,"status":"completed","model":"gpt-test","output":[{"type":"message","id":"msg_r","status":"completed","role":"assistant","content":[{"type":"refusal","refusal":"I can't help with that."}]}],"store":false,"incomplete_details":null,"error":null,"usage":{"input_tokens":50,"input_tokens_details":{"cached_tokens":0},"output_tokens":8,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":58}},"sequence_number":6}
+

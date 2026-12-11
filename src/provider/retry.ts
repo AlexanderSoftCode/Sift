@@ -5,9 +5,41 @@ export const BASE_DELAY_MS = 500;
 export const MAX_BACKOFF_MS = 10_000;
 export const JITTER = 0.15;
 export const MAX_SERVER_DELAY_MS = 60_000;
-
+export const MANAGE_USAGE_URL = "https://chatgpt.com/settings/usage";
 const STREAM_ERROR_MESSAGE = "the model stream reported an error";
 const CONTEXT_LENGTH = /context[ _-]?(length|window)/i;
+
+interface PlanErrorRule {
+  readonly kind: APIErrorKind;
+  readonly retryable: boolean;
+  readonly format?: (message: string, param?: string) => string;
+}
+
+const PLAN_ERRORS = new Map<string, PlanErrorRule>([
+  [
+    "subscription_sharing_usage_limit_exceeded",
+    {
+      kind: "rate_limit",
+      retryable: false,
+      format: (msg) => `${msg}; manage usage at ${MANAGE_USAGE_URL}`,
+    },
+  ],
+  ["subscription_sharing_user_not_eligible", { kind: "auth", retryable: false }],
+  ["subscription_sharing_invalid_user", { kind: "auth", retryable: false }],
+  ["subscription_sharing_route_not_supported", { kind: "bad_request", retryable: false }],
+  [
+    "subscription_sharing_unsupported_capability",
+    {
+      kind: "bad_request",
+      retryable: false,
+      format: (msg, param) => (param ? `${msg} (unsupported: ${param})` : msg),
+    },
+  ],
+  ["chatpass_v2_scope_not_authorized", { kind: "auth", retryable: false }],
+  ["chatpass_v2_invalid_authorization_context", { kind: "auth", retryable: false }],
+  ["subscription_sharing_usage_unavailable", { kind: "server", retryable: true }],
+  ["subscription_sharing_user_unavailable", { kind: "server", retryable: true }],
+]);
 
 export function backoffDelay(retry: number, random: () => number): number {
   const base = Math.min(BASE_DELAY_MS * 2 ** (retry - 1), MAX_BACKOFF_MS);
@@ -38,14 +70,21 @@ export function errorFromResponse(
   now: number,
 ): APIError {
   const isError = status >= 400;
-  const kind = isError ? kindFromStatus(status) : "server";
-  const { message, code } = parseErrorBody(body);
+  const { message, code, param } = parseErrorBody(body);
+  const plan = code ? PLAN_ERRORS.get(code) : undefined;
+  const defaultKind = isError ? kindFromStatus(status) : "server";
+  const defaultRetryable = isError ? shouldRetryHeader(headers) : false;
 
-  return new APIError(kind, message ?? (statusText || `HTTP ${status}`), {
+  return buildAPIError({
+    plan,
+    defaultKind,
+    defaultRetryable,
+    rawCode: code,
+    rawMessage: message,
+    fallbackMessage: statusText || `HTTP ${status}`,
+    param,
     status,
-    retryAfterMs: retryDelayFromHeaders(headers, now),
-    code: errorCode(kind, code, message),
-    retryable: isError ? shouldRetryHeader(headers) : false,
+    retryAfterMs: plan?.retryable === false ? undefined : retryDelayFromHeaders(headers, now),
   });
 }
 
@@ -53,14 +92,41 @@ export function errorFromStreamEvent(error: unknown): APIError {
   if (typeof error === "string") return new APIError("server", error || STREAM_ERROR_MESSAGE);
   if (!isRecord(error)) return new APIError("server", STREAM_ERROR_MESSAGE);
 
+  const rawCode = nonEmptyString(error.code);
   const status = [error.status, error.code].find(isHttpErrorStatus);
   const names = [error.type, error.code].filter((v) => typeof v === "string");
-  const kind = status === undefined ? kindFromNames(names) : kindFromStatus(status);
-  const message = nonEmptyString(error.message);
+  const defaultKind = status === undefined ? kindFromNames(names) : kindFromStatus(status);
 
-  return new APIError(kind, message ?? STREAM_ERROR_MESSAGE, {
+  return buildAPIError({
+    plan: rawCode ? PLAN_ERRORS.get(rawCode) : undefined,
+    defaultKind,
+    rawCode,
+    rawMessage: nonEmptyString(error.message),
+    fallbackMessage: STREAM_ERROR_MESSAGE,
+    param: nonEmptyString(error.param),
     status,
-    code: errorCode(kind, nonEmptyString(error.code), message),
+  });
+}
+
+function buildAPIError(opts: {
+  plan?: PlanErrorRule;
+  defaultKind: APIErrorKind;
+  defaultRetryable?: boolean;
+  rawCode?: string;
+  rawMessage?: string;
+  fallbackMessage: string;
+  param?: string;
+  status?: number;
+  retryAfterMs?: number;
+}): APIError {
+  const kind = opts.plan?.kind ?? opts.defaultKind;
+  const baseMessage = opts.rawMessage ?? opts.fallbackMessage;
+  const message = opts.plan?.format ? opts.plan.format(baseMessage, opts.param) : baseMessage;
+  return new APIError(kind, message, {
+    status: opts.status,
+    retryAfterMs: opts.retryAfterMs,
+    code: errorCode(kind, opts.rawCode, opts.rawMessage),
+    retryable: opts.plan?.retryable ?? opts.defaultRetryable,
   });
 }
 
@@ -101,7 +167,7 @@ function shouldRetryHeader(headers: Headers): boolean | undefined {
   return undefined;
 }
 
-function parseErrorBody(body: string): { message?: string; code?: string } {
+function parseErrorBody(body: string): { message?: string; code?: string; param?: string } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
@@ -112,8 +178,14 @@ function parseErrorBody(body: string): { message?: string; code?: string } {
 
   const { error } = parsed;
   if (typeof error === "string") return { message: nonEmptyString(error) };
-  if (!isRecord(error)) return {};
-  return { message: nonEmptyString(error.message), code: nonEmptyString(error.code) };
+  if (isRecord(error)) {
+    return {
+      message: nonEmptyString(error.message),
+      code: nonEmptyString(error.code),
+      param: nonEmptyString(error.param),
+    };
+  }
+  return { message: nonEmptyString(parsed.detail) };
 }
 
 function isHttpErrorStatus(value: unknown): value is number {

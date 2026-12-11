@@ -1,0 +1,6 @@
+event: response.created
+data: {"type":"response.created","response":{"id":"resp_1","object":"response","created_at":1765190000,"status":"in_progress","model":"gpt-test","output":[],"store":false,"incomplete_details":null,"error":null},"sequence_number":0}
+
+event: response.failed
+data: {"type":"response.failed","response":{"id":"resp_1","object":"response","created_at":1765190000,"status":"failed","model":"gpt-test","output":[],"store":false,"incomplete_details":null,"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"You've reached your usage limit."}},"sequence_number":1}
+
