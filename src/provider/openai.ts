@@ -18,16 +18,30 @@ export type FetchLike = (
   init: RequestInit & { timeout?: boolean },
 ) => Promise<Response>;
 
-export interface OpenAICompatOptions {
-  readonly baseUrl: string;
-  readonly model: string;
-  readonly getApiKey: () => string | Promise<string>;
+export interface TransportOptions {
+  readonly getApiKey: (opts: { signal: AbortSignal; force: boolean }) => string | Promise<string>;
   readonly fetch?: FetchLike;
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   readonly random?: () => number;
   readonly now?: () => number;
   readonly headersTimeoutMs?: number;
   readonly idleTimeoutMs?: number;
+}
+
+export interface OpenAICompatOptions extends TransportOptions {
+  readonly baseUrl: string;
+  readonly model: string;
+}
+
+export interface SSEParser {
+  push(data: string): ProviderEvent[] | "stop";
+  finish(): Extract<ProviderEvent, { type: "done" }>;
+}
+
+export interface StreamFormat {
+  readonly url: string;
+  readonly body: string;
+  readonly createParser: () => SSEParser;
 }
 
 export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -48,159 +62,205 @@ export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+export function resolveTransport(opts: TransportOptions): Required<TransportOptions> {
+  return {
+    getApiKey: opts.getApiKey,
+    fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
+    sleep: opts.sleep ?? abortableSleep,
+    random: opts.random ?? Math.random,
+    now: opts.now ?? Date.now,
+    headersTimeoutMs: opts.headersTimeoutMs ?? DEFAULT_HEADERS_TIMEOUT_MS,
+    idleTimeoutMs: opts.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS,
+  };
+}
+
+export async function* streamSSE(
+  transport: Required<TransportOptions>,
+  format: StreamFormat,
+  signal: AbortSignal,
+): AsyncGenerator<ProviderEvent> {
+  let apiKey = await getApiKey(transport, signal, false);
+  let refreshed = false;
+  for (let retry = 0; ; ) {
+    let yielded = false;
+    try {
+      for await (const event of attempt(transport, format, apiKey, signal)) {
+        if (event.type !== "reasoning_delta") yielded = true;
+        yield event;
+      }
+      return;
+    } catch (caught) {
+      const err = toAPIError(caught, signal);
+      if (yielded) throw err;
+
+      if (err.status === 401) {
+        if (refreshed) throw err;
+        refreshed = true;
+        apiKey = await getApiKey(transport, signal, true);
+        continue;
+      }
+      if (!err.retryable || retry >= MAX_RETRIES) throw err;
+
+      if (err.retryAfterMs !== undefined && err.retryAfterMs > MAX_SERVER_DELAY_MS) {
+        throw new APIError(
+          err.kind,
+          `${err.message} (the server asked to retry after ${seconds(err.retryAfterMs)}, longer than the ${seconds(MAX_SERVER_DELAY_MS)} limit)`,
+          { status: err.status, retryAfterMs: err.retryAfterMs, code: err.code, cause: err },
+        );
+      }
+      retry++;
+      const delay = err.retryAfterMs ?? backoffDelay(retry, transport.random);
+      try {
+        await transport.sleep(delay, signal);
+      } catch (sleepErr) {
+        if (signal.aborted) throw cancelled(signal);
+        throw sleepErr;
+      }
+    }
+  }
+}
+
 export class OpenAICompatProvider implements Provider {
   private readonly url: string;
-  private readonly fetch: FetchLike;
-  private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
-  private readonly random: () => number;
-  private readonly now: () => number;
-  private readonly headersTimeoutMs: number;
-  private readonly idleTimeoutMs: number;
+  private readonly transport: Required<TransportOptions>;
 
   constructor(private readonly opts: OpenAICompatOptions) {
     this.url = `${opts.baseUrl.replace(/\/+$/, "")}/chat/completions`;
-    this.fetch = opts.fetch ?? ((url, init) => fetch(url, init));
-    this.sleep = opts.sleep ?? abortableSleep;
-    this.random = opts.random ?? Math.random;
-    this.now = opts.now ?? Date.now;
-    this.headersTimeoutMs = opts.headersTimeoutMs ?? DEFAULT_HEADERS_TIMEOUT_MS;
-    this.idleTimeoutMs = opts.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+    this.transport = resolveTransport(opts);
   }
 
   async *stream(req: ModelRequest, signal: AbortSignal): AsyncGenerator<ProviderEvent> {
     const body = JSON.stringify({
       model: this.opts.model,
-      messages: req.messages,
+      messages: req.messages.map((m) => {
+        if (m.role !== "assistant" || m.responsesItems === undefined) return m;
+        const { responsesItems: _, ...rest } = m;
+        return rest;
+      }),
       ...(req.tools.length > 0 ? { tools: req.tools } : {}),
       stream: true,
       stream_options: { include_usage: true },
     });
-
-    let apiKey = await this.apiKey(signal);
-    let refreshed = false;
-    for (let retry = 0; ; ) {
-      let yielded = false;
-      try {
-        for await (const event of this.attempt(body, apiKey, signal)) {
-          if (event.type !== "reasoning_delta") yielded = true;
-          yield event;
-        }
-        return;
-      } catch (caught) {
-        const err = toAPIError(caught, signal);
-        if (yielded) throw err;
-
-        if (err.status === 401) {
-          if (refreshed) throw err;
-          refreshed = true;
-          apiKey = await this.apiKey(signal);
-          continue;
-        }
-        if (!err.retryable || retry >= MAX_RETRIES) throw err;
-
-        if (err.retryAfterMs !== undefined && err.retryAfterMs > MAX_SERVER_DELAY_MS) {
-          throw new APIError(
-            err.kind,
-            `${err.message} (the server asked to retry after ${seconds(err.retryAfterMs)}, longer than the ${seconds(MAX_SERVER_DELAY_MS)} limit)`,
-            { status: err.status, retryAfterMs: err.retryAfterMs, code: err.code, cause: err },
-          );
-        }
-        retry++;
-        const delay = err.retryAfterMs ?? backoffDelay(retry, this.random);
-        try {
-          await this.sleep(delay, signal);
-        } catch (sleepErr) {
-          if (signal.aborted) throw cancelled(signal);
-          throw sleepErr;
-        }
-      }
-    }
+    yield* streamSSE(
+      this.transport,
+      { url: this.url, body, createParser: createChatCompletionsParser },
+      signal,
+    );
   }
+}
 
-  private async apiKey(signal: AbortSignal): Promise<string> {
+function createChatCompletionsParser(): SSEParser {
+  const assembler = new StreamAssembler();
+  return {
+    push(data: string): ProviderEvent[] | "stop" {
+      if (data === "[DONE]") return "stop";
+      const delta = assembler.pushDelta(parseChunk(data));
+      const events: ProviderEvent[] = [];
+      if (delta.reasoning !== undefined) {
+        events.push({ type: "reasoning_delta", text: delta.reasoning });
+      }
+      if (delta.text !== undefined) {
+        events.push({ type: "text_delta", text: delta.text });
+      }
+      return events;
+    },
+    finish() {
+      return { type: "done", ...assembler.finish() };
+    },
+  };
+}
+
+async function getApiKey(
+  transport: Required<TransportOptions>,
+  signal: AbortSignal,
+  force: boolean,
+): Promise<string> {
+  if (signal.aborted) throw cancelled(signal);
+  const abort = untilAborted(signal);
+  let key: string;
+  try {
+    key = await Promise.race([transport.getApiKey({ signal, force }), abort.promise]);
+  } catch (err) {
+    if (err instanceof APIError) throw err;
     if (signal.aborted) throw cancelled(signal);
-    let key: string;
-    try {
-      key = await this.opts.getApiKey();
-    } catch (err) {
-      if (err instanceof APIError) throw err;
+    throw new APIError("auth", `could not get the API key: ${errorMessage(err)}`, { cause: err });
+  } finally {
+    abort.cleanup();
+  }
+  if (signal.aborted) throw cancelled(signal);
+  return key;
+}
+
+async function* attempt(
+  transport: Required<TransportOptions>,
+  format: StreamFormat,
+  apiKey: string,
+  signal: AbortSignal,
+): AsyncGenerator<ProviderEvent> {
+  if (signal.aborted) throw cancelled(signal);
+  const ctrl = new AbortController();
+  const onAbort = () => ctrl.abort(signal.reason);
+  signal.addEventListener("abort", onAbort, { once: true });
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = (ms: number, message: string) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => ctrl.abort(new APIError("timeout", message)), ms);
+  };
+  const armIdle = () =>
+    arm(
+      transport.idleTimeoutMs,
+      `the model stream was idle for ${seconds(transport.idleTimeoutMs)}`,
+    );
+
+  const parser = format.createParser();
+  try {
+    arm(
+      transport.headersTimeoutMs,
+      `no response headers within ${seconds(transport.headersTimeoutMs)}`,
+    );
+    const res = await transport.fetch(format.url, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${apiKey}`,
+        "content-type": "application/json",
+        accept: "text/event-stream",
+      },
+      body: format.body,
+      signal: ctrl.signal,
+      timeout: false,
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw errorFromResponse(res.status, res.statusText, res.headers, text, transport.now());
+    }
+    if (!res.body) {
+      throw new APIError(
+        "network",
+        "the provider returned a successful response without a response body",
+        { code: "stream_truncated" },
+      );
+    }
+
+    armIdle();
+    for await (const data of readSSE(res.body, armIdle)) {
       if (signal.aborted) throw cancelled(signal);
-      throw new APIError("auth", `could not get the API key: ${errorMessage(err)}`, { cause: err });
-    }
-    if (signal.aborted) throw cancelled(signal);
-    return key;
-  }
-
-  private async *attempt(
-    body: string,
-    apiKey: string,
-    signal: AbortSignal,
-  ): AsyncGenerator<ProviderEvent> {
-    if (signal.aborted) throw cancelled(signal);
-    const ctrl = new AbortController();
-    const onAbort = () => ctrl.abort(signal.reason);
-    signal.addEventListener("abort", onAbort, { once: true });
-
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const arm = (ms: number, message: string) => {
-      clearTimeout(timer);
-      timer = setTimeout(() => ctrl.abort(new APIError("timeout", message)), ms);
-    };
-    const armIdle = () =>
-      arm(this.idleTimeoutMs, `the model stream was idle for ${seconds(this.idleTimeoutMs)}`);
-
-    const assembler = new StreamAssembler();
-    try {
-      arm(this.headersTimeoutMs, `no response headers within ${seconds(this.headersTimeoutMs)}`);
-      const res = await this.fetch(this.url, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${apiKey}`,
-          "content-type": "application/json",
-          accept: "text/event-stream",
-        },
-        body,
-        signal: ctrl.signal,
-        timeout: false,
-      });
-      if (!res.ok) {
-        const text = await res.text();
-        throw errorFromResponse(res.status, res.statusText, res.headers, text, this.now());
-      }
-      if (!res.body) {
-        throw new APIError(
-          "network",
-          "the provider returned a successful response without a response body",
-          { code: "stream_truncated" },
-        );
-      }
-
-      armIdle();
-      for await (const data of readSSE(res.body, armIdle)) {
+      const events = parser.push(data);
+      if (events === "stop") break;
+      for (const event of events) {
+        clearTimeout(timer);
+        yield event;
         if (signal.aborted) throw cancelled(signal);
-        if (data === "[DONE]") break;
-        const delta = assembler.pushDelta(parseChunk(data));
-        if (delta.reasoning !== undefined) {
-          clearTimeout(timer);
-          yield { type: "reasoning_delta", text: delta.reasoning };
-          if (signal.aborted) throw cancelled(signal);
-          armIdle();
-        }
-        if (delta.text !== undefined) {
-          clearTimeout(timer);
-          yield { type: "text_delta", text: delta.text };
-          if (signal.aborted) throw cancelled(signal);
-          armIdle();
-        }
+        armIdle();
       }
-    } finally {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
     }
-
-    if (signal.aborted) throw cancelled(signal);
-    yield { type: "done", ...assembler.finish() };
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", onAbort);
   }
+
+  if (signal.aborted) throw cancelled(signal);
+  yield parser.finish();
 }
 
 function cancelled(signal: AbortSignal): APIError {
@@ -238,4 +298,22 @@ function toAPIError(caught: unknown, signal: AbortSignal): APIError {
     return new APIError("timeout", caught.message, { cause: caught });
   }
   return new APIError("network", `network error: ${errorMessage(caught)}`, { cause: caught });
+}
+
+function untilAborted(signal: AbortSignal): { promise: Promise<never>; cleanup: () => void } {
+  let onAbort: (() => void) | undefined;
+  const promise = new Promise<never>((_, reject) => {
+    if (signal.aborted) {
+      reject(cancelled(signal));
+      return;
+    }
+    onAbort = () => reject(cancelled(signal));
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  return {
+    promise,
+    cleanup: () => {
+      if (onAbort) signal.removeEventListener("abort", onAbort);
+    },
+  };
 }

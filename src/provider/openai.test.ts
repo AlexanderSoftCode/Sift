@@ -892,6 +892,25 @@ describe("cancel", () => {
     expect(calls).toHaveLength(1);
   });
 
+  test("abort stops waiting for a getApiKey that never settles, which gets the signal", async () => {
+    const ctrl = new AbortController();
+    const reason = new Error("user");
+    let received: AbortSignal | undefined;
+    const { provider, calls } = setup([sse([textChunk("ok", "stop"), DONE])], {
+      getApiKey: (opts) => {
+        received = opts?.signal;
+        return new Promise<string>(() => {});
+      },
+    });
+    setTimeout(() => ctrl.abort(reason), 20);
+    const { events, error: err } = await run(provider, REQ, ctrl.signal);
+    expect(received).toBe(ctrl.signal);
+    expect(events).toEqual([]);
+    expect(err?.kind).toBe("cancelled");
+    expect(err?.cause).toBe(reason);
+    expect(calls).toHaveLength(0);
+  });
+
   test("abort while consuming a multi-event chunk stops buffered events and done", async () => {
     const ctrl = new AbortController();
     const reason = new Error("user");
