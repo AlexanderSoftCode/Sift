@@ -37,8 +37,6 @@ const PLAN_ERRORS = new Map<string, PlanErrorRule>([
   ],
   ["chatpass_v2_scope_not_authorized", { kind: "auth", retryable: false }],
   ["chatpass_v2_invalid_authorization_context", { kind: "auth", retryable: false }],
-  ["subscription_sharing_usage_unavailable", { kind: "server", retryable: true }],
-  ["subscription_sharing_user_unavailable", { kind: "server", retryable: true }],
 ]);
 
 export function backoffDelay(retry: number, random: () => number): number {

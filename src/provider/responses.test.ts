@@ -657,6 +657,27 @@ describe("events", () => {
     ]);
   });
 
+  test("a completed response with a call that never finished is invalid", async () => {
+    const { provider } = setup(
+      times(4, sse([callAdded(0, "fc_a", "call_a", "glob"), argsDelta("fc_a", "{}"), completed()])),
+    );
+    const { error } = await run(provider);
+    expect([error?.code, error?.message]).toEqual([
+      "invalid_stream",
+      "invalid model stream: tool call call_a never finished",
+    ]);
+  });
+
+  test("summaries of separate reasoning items are separated", async () => {
+    const part = ev({ type: "response.reasoning_summary_part.added", summary_index: 0 });
+    const summary = (delta: string) =>
+      ev({ type: "response.reasoning_summary_text.delta", summary_index: 0, delta });
+    const { provider } = setup([sse([part, summary("A"), part, summary("B"), completed()])]);
+    const { events } = await run(provider);
+    expect(reasoning(events)).toEqual(["A", "\n\n", "B"]);
+    expect(final(events).message.reasoning_content).toBe("A\n\nB");
+  });
+
   test("unknown event types are ignored", async () => {
     const { provider } = setup([
       sse([
@@ -811,6 +832,16 @@ describe("plan errors over HTTP", () => {
     const { error: err } = await run(provider);
     expect([err?.kind, err?.status, err?.code]).toEqual([kind, status, code]);
     expect(calls).toHaveLength(attempts);
+  });
+
+  test("an unavailable plan service honors x-should-retry: false", async () => {
+    const reply = error(503, body("subscription_sharing_usage_unavailable"), {
+      "x-should-retry": "false",
+    });
+    const { provider, calls } = setup(times(4, reply));
+    const { error: err } = await run(provider);
+    expect([err?.kind, err?.retryable]).toEqual(["server", false]);
+    expect(calls).toHaveLength(1);
   });
 
   test("the usage limit ignores Retry-After and adds the usage link", async () => {
