@@ -27,7 +27,6 @@ type ResponseUsage = z.infer<typeof ResponseUsageSchema>;
 const EventEnvelope = z.object({ type: z.string().min(1) });
 const DeltaEvent = z.object({ delta: z.string() });
 const RefusalDoneEvent = z.object({ refusal: z.string() });
-const SummaryPartAddedEvent = z.object({ summary_index: z.number() });
 const OutputItemEvent = z.object({
   output_index: z.number(),
   item: z.record(z.string(), z.unknown()),
@@ -283,12 +282,9 @@ function createResponsesParser(): SSEParser {
           return [{ type: "reasoning_delta", text: event.delta }];
         }
         case "response.reasoning_summary_part.added": {
-          const event = parseEvent(type, SummaryPartAddedEvent, raw);
-          if (event.summary_index > 0) {
-            reasoningText += "\n\n";
-            return [{ type: "reasoning_delta", text: "\n\n" }];
-          }
-          return [];
+          if (reasoningText === "") return [];
+          reasoningText += "\n\n";
+          return [{ type: "reasoning_delta", text: "\n\n" }];
         }
       }
       return [];
@@ -300,6 +296,11 @@ function createResponsesParser(): SSEParser {
           `the model stream ended without a finish reason after ${text.length} characters and ${toolCalls.size} tool calls`,
           { code: "stream_truncated" },
         );
+      }
+      const [unfinished] = pendingCalls;
+      if (finishReason === "stop" && unfinished) {
+        const [itemId, pending] = unfinished;
+        throw invalidStream(`tool call ${pending.callId ?? itemId} never finished`);
       }
       const orderedItems = sortedValues(items);
       const orderedCalls = sortedValues(toolCalls);
