@@ -335,6 +335,23 @@ function contains(root: string, dir: string): boolean {
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
+async function reportLoginProvider(file: string, out: Output): Promise<void> {
+  try {
+    const { config } = await loadConfig(file);
+    if (config.provider === "chatgpt") {
+      out.info("sift: your default config uses your ChatGPT plan");
+      return;
+    }
+    out.info("sift: your default config still uses an API key. API charges may apply.");
+  } catch (err) {
+    if (!(err instanceof ConfigError)) throw err;
+    // A missing or invalid config doesn't invalidate the new sign-in.
+  }
+  out.info(
+    `To use your ChatGPT plan, set these fields in ${file}:\n  { "provider": "chatgpt", "model": "<model>" }`,
+  );
+}
+
 async function runAuthCommand(
   kind: "login" | "logout",
   opts: CliOptions,
@@ -366,6 +383,7 @@ async function runAuthCommand(
         return EXIT.error;
       }
       out.info(`sift: signed in to ChatGPT${who}`);
+      await reportLoginProvider(defaultConfigPath(opts.env), out);
       return EXIT.ok;
     }
     const result = await logout({ dir, client, signal: controller.signal });

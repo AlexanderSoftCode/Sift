@@ -357,7 +357,7 @@ describe("runCli: usage and config errors exit 2 before any request", () => {
     expect(r.code).toBe(2);
     expect(r.provider?.requests.length).toBe(0);
     expect(r.stderr).toBe(
-      `sift: no config file at ${missing}; create it with baseUrl, model and apiKeyEnv\n`,
+      `sift: no config file at ${missing}\nFor a ChatGPT plan, sign in with sift login if needed and use { "provider": "chatgpt", "model": "<model>" }.\nFor an API key, set baseUrl, model and apiKeyEnv.\n`,
     );
   });
 

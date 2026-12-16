@@ -156,7 +156,7 @@ describe("loadConfig", () => {
   test("a missing file says how to create it", async () => {
     const file = path.join(dir, "nope.json");
     await expect(loadConfig(file)).rejects.toThrow(
-      `no config file at ${file}; create it with baseUrl, model and apiKeyEnv`,
+      `no config file at ${file}\nFor a ChatGPT plan, sign in with sift login if needed and use { "provider": "chatgpt", "model": "<model>" }.\nFor an API key, set baseUrl, model and apiKeyEnv.`,
     );
   });
 

@@ -128,7 +128,7 @@ describe("arguments", () => {
   test("help lists the commands and the ChatGPT config", () => {
     for (const line of [
       "       sift login | sift logout",
-      "  login                     Sign in with ChatGPT so your ChatGPT plan pays for usage",
+      "  login                     Sign in with ChatGPT without changing your configured provider",
       "  logout                    Sign out of ChatGPT and revoke the sign-in",
       '  { "provider": "chatgpt", "model": "<model>" }',
     ]) {
@@ -342,8 +342,35 @@ describe("sift login and logout", () => {
     );
     expect(lines[1]).toStartWith(`${fake.issuer}/authorize?`);
     expect(lines[2]).toBe("sift: signed in to ChatGPT as dev@example.com");
+    expect(lines[3]).toContain(path.join(authDir, "config.json"));
+    expect(lines[4]).toContain('{ "provider": "chatgpt", "model": "<model>" }');
     expect(loadAuth(authDir)?.tokens?.access).toBe("access-1");
     expect(r.signals.count()).toBe(0);
+  });
+
+  test("login warns about API charges and preserves an existing API-key config", async () => {
+    saveAuth(authDir, SIGNED_IN);
+    const file = path.join(authDir, "config.json");
+    const config = JSON.stringify({
+      baseUrl: "https://api.example.com/v1",
+      model: "m",
+      apiKeyEnv: "K",
+    });
+    writeFileSync(file, config);
+    const r = await cli(["login"], { auth: approve() });
+    expect(r.code).toBe(0);
+    expect(r.stderr).toContain("still uses an API key. API charges may apply.");
+    expect(r.stderr).toContain(file);
+    expect(r.stderr).toContain('"provider": "chatgpt"');
+    expect(await Bun.file(file).text()).toBe(config);
+  });
+
+  test("login confirms when the default config already uses ChatGPT", async () => {
+    saveAuth(authDir, SIGNED_IN);
+    writeFileSync(path.join(authDir, "config.json"), await Bun.file(configFile).text());
+    const r = await cli(["login"], { auth: approve() });
+    expect(r.code).toBe(0);
+    expect(r.stderr).toEndWith("sift: your default config uses your ChatGPT plan\n");
   });
 
   test("a login without plan usage exits 1", async () => {

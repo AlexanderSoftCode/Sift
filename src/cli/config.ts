@@ -47,7 +47,7 @@ export async function loadConfig(file: string): Promise<LoadedConfig> {
     const code = (err as NodeJS.ErrnoException)?.code;
     if (code === "ENOENT") {
       throw new ConfigError(
-        `no config file at ${file}; create it with baseUrl, model and apiKeyEnv`,
+        `no config file at ${file}\nFor a ChatGPT plan, sign in with sift login if needed and use { "provider": "chatgpt", "model": "<model>" }.\nFor an API key, set baseUrl, model and apiKeyEnv.`,
         { cause: err },
       );
     }
