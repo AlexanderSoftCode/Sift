@@ -32,7 +32,7 @@ With -p, runs one task: the final reply goes to stdout; progress, warnings and
 errors go to stderr.
 
 Commands:
-  login                     Sign in with ChatGPT so your ChatGPT plan pays for usage
+  login                     Sign in with ChatGPT without changing your configured provider
   logout                    Sign out of ChatGPT and revoke the sign-in
 
 Options:
