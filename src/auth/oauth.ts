@@ -127,7 +127,11 @@ export async function login(opts: LoginOptions): Promise<LoginResult> {
     const authorizeUrl = `${client.endpoints.authorizeUrl}?${params}`;
     opts.print("Opening your browser to sign in with ChatGPT. If it does not open, visit:");
     opts.print(authorizeUrl);
-    try { await opts.openBrowser?.(authorizeUrl); } catch { }
+    try {
+      await (opts.openBrowser ?? openInBrowser)(authorizeUrl);
+    } catch {
+      // The printed URL still works on systems without a browser launcher.
+    }
 
     const cb = await callback;
 
@@ -261,4 +265,9 @@ function serve(port: number, fetch: (req: Request) => Response): ReturnType<type
     if (port === 0 || (err as NodeJS.ErrnoException)?.code !== "EADDRINUSE") throw err;
       return Bun.serve({ hostname: "127.0.0.1" , port: 0 , fetch });
   }
+}
+
+function openInBrowser(url: string): void {
+  const cmd = process.platform === "darwin" ? "open" : "xdg-open";
+  Bun.spawn([cmd, url], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref();
 }

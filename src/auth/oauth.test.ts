@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import path from "node:path";
 import { DYNAMIC_CLIENT_ID, SCOPES } from "./client";
 import { type FakeAuth, fakeAuth, ISSUED_ID, json, NOW, tempDir, tokenReply } from "./fake_auth";
@@ -75,6 +75,35 @@ function exchangeWith(nonceFrom: () => URL | undefined, extra: Record<string, un
       ...extra,
     });
 }
+
+test("without a browser hook, login tries the system opener and keeps the manual link usable", async () => {
+  const spawn = spyOn(Bun, "spawn").mockImplementation(() => {
+    throw new Error("no browser installed");
+  });
+  const link = Promise.withResolvers<string>();
+  try {
+    const result = login({
+      dir: tempDir(),
+      client: fake.client(),
+      port: 0,
+      print(line) {
+        if (line.startsWith(fake.issuer)) link.resolve(line);
+      },
+    });
+    const url = new URL(await link.promise);
+    exchangeWith(() => url);
+    await approve()(url, (params) =>
+      fetch(`${url.searchParams.get("redirect_uri")}?${new URLSearchParams(params)}`),
+    );
+    expect((await result).planUsage).toBe(true);
+    expect(spawn).toHaveBeenCalledWith(
+      [process.platform === "darwin" ? "open" : "xdg-open", url.href],
+      expect.anything(),
+    );
+  } finally {
+    spawn.mockRestore();
+  }
+});
 
 describe("constants", () => {
   test("callback, port, timeout and revoke attempts", () => {
