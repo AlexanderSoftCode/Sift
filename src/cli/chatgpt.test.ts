@@ -1,0 +1,411 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { SCOPES } from "../auth/client";
+import { type FakeAuth, fakeAuth, ISSUED_ID, json, tokenReply } from "../auth/fake_auth";
+import { NO_PLAN_SCOPE, NOT_SIGNED_IN, SIGNED_OUT } from "../auth/session";
+import { type AuthState, loadAuth, saveAuth } from "../auth/store";
+import { APIError } from "../provider/errors";
+import { ResponsesProvider } from "../provider/responses";
+import { ScriptedProvider, text } from "../provider/scripted";
+import { resolveRipgrep } from "../tools/ripgrep";
+import { HELP, parseCliArgs, UsageError } from "./args";
+import { parseConfig } from "./config";
+import type { CancelSignal } from "./exit";
+import {
+  CHATGPT_BASE_URL,
+  type CliOptions,
+  PLAN_NOTICE,
+  type ProviderSettings,
+  runCli,
+  type SignalSource,
+} from "./run";
+import { MemoryStream } from "./test_streams";
+import type { InteractiveOptions } from "./tui/interactive";
+
+const TOKEN = "access-token-SECRET-123456";
+const FILE = "/home/u/.config/sift/config.json";
+
+class FakeSignals implements SignalSource {
+  readonly listeners = new Map<CancelSignal, Set<() => void>>();
+  on(signal: CancelSignal, listener: () => void) {
+    if (!this.listeners.has(signal)) this.listeners.set(signal, new Set());
+    this.listeners.get(signal)?.add(listener);
+  }
+  off(signal: CancelSignal, listener: () => void) {
+    this.listeners.get(signal)?.delete(listener);
+  }
+  count(): number {
+    return [...this.listeners.values()].reduce((n, set) => n + set.size, 0);
+  }
+}
+
+let base: string;
+let root: string;
+let xdg: string;
+let authDir: string;
+let configFile: string;
+let fake: FakeAuth;
+
+const SIGNED_IN: AuthState = {
+  version: 1,
+  hostId: "urn:uuid:x",
+  clientId: ISSUED_ID,
+  account: { sub: "user-1", email: "dev@example.com" },
+  tokens: { access: TOKEN, refresh: "refresh-0", expiresAt: Date.now() + 3_600_000, scope: SCOPES },
+  noticeShown: false,
+};
+
+beforeEach(async () => {
+  base = realpathSync(mkdtempSync(path.join(os.tmpdir(), "sift-chatgpt-")));
+  root = path.join(base, "repo");
+  mkdirSync(root);
+  xdg = path.join(base, "cfg");
+  authDir = path.join(xdg, "sift");
+  configFile = path.join(base, "config.json");
+  writeFileSync(configFile, JSON.stringify({ provider: "chatgpt", model: "gpt-test" }));
+  fake = await fakeAuth();
+});
+
+afterEach(() => {
+  fake.stop();
+  rmSync(base, { recursive: true, force: true });
+});
+
+interface Run {
+  readonly code: number;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly settings?: ProviderSettings;
+  readonly signals: FakeSignals;
+}
+
+async function cli(argv: string[], extra: Partial<CliOptions> = {}): Promise<Run> {
+  const stdout = new MemoryStream();
+  const stderr = new MemoryStream();
+  const signals = new FakeSignals();
+  let settings: ProviderSettings | undefined;
+  const code = await runCli({
+    argv,
+    env: { XDG_CONFIG_HOME: xdg },
+    cwd: root,
+    stdout,
+    stderr,
+    stdinIsTTY: false,
+    signals,
+    exit: () => {},
+    now: () => new Date(2026, 11, 8, 9, 30),
+    createProvider: (s) => {
+      settings = s;
+      return new ScriptedProvider([{ reply: text("ok") }]);
+    },
+    rgPath: resolveRipgrep,
+    auth: { client: fake.client({ now: Date.now }), port: 0 },
+    ...extra,
+  });
+  return {
+    code,
+    stdout: stdout.text,
+    stderr: stderr.text,
+    signals,
+    ...(settings ? { settings } : {}),
+  };
+}
+
+const run = (extra?: Partial<CliOptions>) => cli(["-p", "do it", "--config", configFile], extra);
+
+describe("arguments", () => {
+  test("login and logout are commands without arguments", () => {
+    expect(parseCliArgs(["login"])).toEqual({ kind: "login" });
+    expect(parseCliArgs(["logout"])).toEqual({ kind: "logout" });
+    expect(() => parseCliArgs(["login", "--config", "x"])).toThrow(
+      new UsageError("sift login takes no arguments"),
+    );
+    expect(() => parseCliArgs(["-p", "x", "login"])).toThrow(UsageError);
+  });
+
+  test("help lists the commands and the ChatGPT config", () => {
+    for (const line of [
+      "       sift login | sift logout",
+      "  login                     Sign in with ChatGPT so your ChatGPT plan pays for usage",
+      "  logout                    Sign out of ChatGPT and revoke the sign-in",
+      '  { "provider": "chatgpt", "model": "<model>" }',
+    ]) {
+      expect(HELP).toContain(line);
+    }
+  });
+});
+
+describe("config", () => {
+  test("chatgpt needs only a model", () => {
+    expect(parseConfig({ provider: "chatgpt", model: "gpt-test" }, FILE)).toEqual({
+      config: { provider: "chatgpt", model: "gpt-test", contextFile: true },
+      warnings: [],
+    });
+    expect(
+      parseConfig({ provider: "chatgpt", model: "m", contextFile: false }, FILE).config,
+    ).toEqual({ provider: "chatgpt", model: "m", contextFile: false });
+  });
+
+  test("baseUrl and apiKeyEnv are ignored with a warning", () => {
+    const { warnings } = parseConfig(
+      { provider: "chatgpt", model: "m", baseUrl: "https://x", apiKeyEnv: "K" },
+      FILE,
+    );
+    expect(warnings).toEqual([
+      `${FILE}: baseUrl is ignored with "provider": "chatgpt"`,
+      `${FILE}: apiKeyEnv is ignored with "provider": "chatgpt"`,
+    ]);
+  });
+
+  test("other providers and a missing model are refused", () => {
+    expect(() => parseConfig({ provider: "openai", model: "m" }, FILE)).toThrow(
+      `${FILE}: provider must be "chatgpt" or left out`,
+    );
+    expect(() => parseConfig({ provider: "chatgpt" }, FILE)).toThrow(`${FILE}: model is required`);
+  });
+});
+
+describe("ChatGPT mode", () => {
+  test("not signed in exits 2 with the login hint", async () => {
+    const r = await run();
+    expect([r.code, r.stderr]).toEqual([2, `sift: ${NOT_SIGNED_IN}\n`]);
+  });
+
+  test("a sign-in without plan usage exits 2", async () => {
+    saveAuth(authDir, {
+      ...SIGNED_IN,
+      tokens: { ...(SIGNED_IN.tokens as NonNullable<AuthState["tokens"]>), scope: "openid" },
+    });
+    const r = await run();
+    expect([r.code, r.stderr]).toEqual([2, `sift: ${NO_PLAN_SCOPE}\n`]);
+  });
+
+  test("the provider gets the model and a token getter; --model overrides", async () => {
+    saveAuth(authDir, { ...SIGNED_IN, noticeShown: true });
+    const r = await run();
+    expect(r.code).toBe(0);
+    const settings = r.settings as Extract<ProviderSettings, { provider: "chatgpt" }>;
+    expect([settings.provider, settings.model]).toEqual(["chatgpt", "gpt-test"]);
+    expect(await settings.getApiKey()).toBe(TOKEN);
+    expect(CHATGPT_BASE_URL).toBe("https://api.openai.com/v1");
+    const other = await cli(["-p", "x", "--config", configFile, "-m", "gpt-other"]);
+    expect(other.settings?.model).toBe("gpt-other");
+  });
+
+  test("the plan notice is shown once", async () => {
+    saveAuth(authDir, SIGNED_IN);
+    const first = await run();
+    expect(first.stderr).toBe(`sift: ${PLAN_NOTICE}\n`);
+    expect(PLAN_NOTICE).toBe(
+      "using your ChatGPT plan; usage limits apply, manage them at https://chatgpt.com/settings/usage",
+    );
+    expect(loadAuth(authDir)?.noticeShown).toBe(true);
+    expect((await run()).stderr).toBe("");
+  });
+
+  test("interactive mode shows the notice in the transcript", async () => {
+    saveAuth(authDir, SIGNED_IN);
+    let seen: InteractiveOptions | undefined;
+    const r = await cli(["--config", configFile], {
+      stdinIsTTY: true,
+      runInteractive: async (o) => {
+        seen = o;
+        return 0;
+      },
+    });
+    expect(r.code).toBe(0);
+    expect(r.stderr).toBe("");
+    expect(seen?.warnings).toEqual([PLAN_NOTICE]);
+  });
+
+  test("the access token is redacted from progress and errors", async () => {
+    saveAuth(authDir, { ...SIGNED_IN, noticeShown: true });
+    const r = await run({
+      createProvider: () =>
+        new ScriptedProvider([{ error: new APIError("server", `rejected ${TOKEN}`) }]),
+    });
+    expect(r.code).toBe(1);
+    expect(r.stderr).toBe("sift: error: provider: rejected [redacted]\n");
+  });
+
+  test("a 401 refreshes the session and both tokens stay redacted", async () => {
+    saveAuth(authDir, { ...SIGNED_IN, noticeShown: true });
+    fake.token = () => tokenReply(2);
+    const headers: (string | null)[] = [];
+    const r = await run({
+      createProvider(settings) {
+        if (!("provider" in settings)) throw new Error("expected ChatGPT settings");
+        return new ResponsesProvider({
+          ...settings,
+          baseUrl: CHATGPT_BASE_URL,
+          fetch: async (_url, init) => {
+            headers.push(new Headers(init.headers).get("authorization"));
+            if (headers.length === 1) return json({ error: { message: "expired" } }, 401);
+            return json({ error: { message: `rejected ${TOKEN} and access-2` } }, 400);
+          },
+        });
+      },
+    });
+    expect(headers).toEqual([`Bearer ${TOKEN}`, "Bearer access-2"]);
+    expect(loadAuth(authDir)?.tokens?.refresh).toBe("refresh-2");
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("rejected [redacted] and [redacted]");
+  });
+
+  test("a sign-in that expired while running is an auth error from the provider", async () => {
+    saveAuth(authDir, {
+      ...SIGNED_IN,
+      noticeShown: true,
+      tokens: { ...(SIGNED_IN.tokens as NonNullable<AuthState["tokens"]>), expiresAt: 0 },
+    });
+    fake.token = () => json({ error: "invalid_grant" }, 400);
+    const r = await run();
+    const settings = r.settings as Extract<ProviderSettings, { provider: "chatgpt" }>;
+    const err = await settings.getApiKey().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(APIError);
+    expect([(err as APIError).kind, (err as APIError).message]).toEqual(["auth", SIGNED_OUT]);
+  });
+
+  test("a workspace that contains the sign-in is refused", async () => {
+    saveAuth(authDir, SIGNED_IN);
+    for (const cwd of [xdg, authDir, base]) {
+      const r = await cli(["-p", "x", "--config", configFile], { cwd });
+      expect([r.code, r.stderr]).toEqual([
+        2,
+        `sift: the workspace ${cwd} contains the ChatGPT sign-in (${authDir}); start sift in a project directory so its tools cannot read it\n`,
+      ]);
+    }
+    expect(loadAuth(authDir)?.noticeShown).toBe(false);
+
+    const dotDotXdg = path.join(root, "..cfg");
+    const dotDotAuthDir = path.join(dotDotXdg, "sift");
+    saveAuth(dotDotAuthDir, SIGNED_IN);
+    const r = await cli(["-p", "x", "--config", configFile], {
+      cwd: root,
+      env: { XDG_CONFIG_HOME: dotDotXdg },
+    });
+    expect([r.code, r.stderr]).toEqual([
+      2,
+      `sift: the workspace ${root} contains the ChatGPT sign-in (${dotDotAuthDir}); start sift in a project directory so its tools cannot read it\n`,
+    ]);
+  });
+
+  test("API-key mode is unaffected by a workspace containing the sign-in", async () => {
+    saveAuth(authDir, SIGNED_IN);
+    writeFileSync(
+      configFile,
+      JSON.stringify({ baseUrl: "https://api.example.com/v1", model: "m", apiKeyEnv: "K" }),
+    );
+    const r = await cli(["-p", "x", "--config", configFile], {
+      cwd: base,
+      env: { XDG_CONFIG_HOME: xdg, K: "sk-0123456789" },
+    });
+    expect(r.code).toBe(0);
+  });
+});
+
+describe("sift login and logout", () => {
+  function approve(): CliOptions["auth"] {
+    let authorize: URL | undefined;
+    fake.token = async () =>
+      tokenReply(1, {
+        id_token: await fake.idToken({
+          nonce: authorize?.searchParams.get("nonce"),
+          exp: Date.now() / 1000 + 600,
+        }),
+      });
+    return {
+      client: fake.client({ now: Date.now }),
+      port: 0,
+      openBrowser: async (raw) => {
+        authorize = new URL(raw);
+        await fetch(
+          `${authorize.searchParams.get("redirect_uri")}?${new URLSearchParams({
+            code: "c",
+            state: authorize.searchParams.get("state") ?? "",
+            client_id: ISSUED_ID,
+          })}`,
+        );
+      },
+    };
+  }
+
+  test("login prints the URL and the account, and saves the session", async () => {
+    const r = await cli(["login"], { auth: approve() });
+    expect(r.code).toBe(0);
+    expect(r.stdout).toBe("");
+    const lines = r.stderr.trimEnd().split("\n");
+    expect(lines[0]).toBe(
+      "Opening your browser to sign in with ChatGPT. If it does not open, visit:",
+    );
+    expect(lines[1]).toStartWith(`${fake.issuer}/authorize?`);
+    expect(lines[2]).toBe("sift: signed in to ChatGPT as dev@example.com");
+    expect(loadAuth(authDir)?.tokens?.access).toBe("access-1");
+    expect(r.signals.count()).toBe(0);
+  });
+
+  test("a login without plan usage exits 1", async () => {
+    const auth = approve();
+    const original = fake.token;
+    fake.token = async (req, form) => {
+      const res = await original(req, form);
+      return json({ ...((await res.json()) as Record<string, unknown>), scope: "openid" });
+    };
+    const r = await cli(["login"], { auth });
+    expect(r.code).toBe(1);
+    expect(r.stderr).toEndWith(
+      "sift: signed in as dev@example.com, but ChatGPT plan usage was not granted; run sift login again and allow it\n",
+    );
+  });
+
+  test("a cancelled login exits 1 with the reason", async () => {
+    const r = await cli(["login"], {
+      auth: {
+        client: fake.client({ now: Date.now }),
+        port: 0,
+        openBrowser: async (raw) => {
+          const url = new URL(raw);
+          await fetch(
+            `${url.searchParams.get("redirect_uri")}?${new URLSearchParams({
+              error: "access_denied",
+              state: url.searchParams.get("state") ?? "",
+            })}`,
+          );
+        },
+      },
+    });
+    expect(r.code).toBe(1);
+    expect(r.stderr).toEndWith("sift: sign-in was cancelled in the browser\n");
+  });
+
+  test("logout reports each outcome", async () => {
+    expect((await cli(["logout"])).stderr).toBe("sift: not signed in to ChatGPT\n");
+
+    saveAuth(authDir, SIGNED_IN);
+    const ok = await cli(["logout"]);
+    expect([ok.code, ok.stderr]).toEqual([0, "sift: signed out of ChatGPT\n"]);
+    expect(loadAuth(authDir)?.tokens).toBeUndefined();
+
+    saveAuth(authDir, SIGNED_IN);
+    fake.revoke = () => json({ error: "unsupported_token_type" }, 400);
+    const unconfirmed = await cli(["logout"]);
+    expect([unconfirmed.code, unconfirmed.stderr]).toEqual([
+      0,
+      "sift: signed out locally, but revoking the sign-in could not be confirmed; disconnect Sift in ChatGPT Settings\n",
+    ]);
+  });
+
+  test("an unreadable sign-in file is reported", async () => {
+    saveAuth(authDir, SIGNED_IN);
+    const file = path.join(authDir, "auth.json");
+    const { chmodSync } = await import("node:fs");
+    chmodSync(file, 0o644);
+    const r = await cli(["logout"]);
+    expect([r.code, r.stderr]).toEqual([
+      1,
+      `sift: ${file} is readable by other users; run: chmod 600 ${file}\n`,
+    ]);
+  });
+});

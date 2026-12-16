@@ -69,6 +69,11 @@ export class ChatGPTSession {
     this.client = opts.client ?? new AuthClient();
   }
 
+  /** Validate the stored sign-in for startup and redaction without refreshing it. */
+  currentAccessToken(): string {
+    return usable(this.load()).tokens.access;
+  }
+
   async getAccessToken(
     opts: { readonly force?: boolean; readonly signal?: AbortSignal } = {},
   ): Promise<string> {

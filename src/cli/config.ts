@@ -3,7 +3,7 @@ import path from "node:path";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const KNOWN_FIELDS = new Set(["baseUrl", "model", "apiKeyEnv", "contextFile"]);
+const KNOWN_FIELDS = new Set(["provider", "baseUrl", "model", "apiKeyEnv", "contextFile"]);
 
 export class ConfigError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -12,12 +12,21 @@ export class ConfigError extends Error {
   }
 }
 
-export interface Config {
+export interface ApiKeyConfig {
+  readonly provider?: undefined;
   readonly baseUrl: string;
   readonly model: string;
   readonly apiKeyEnv: string;
   readonly contextFile: boolean;
 }
+
+export interface ChatGPTConfig {
+  readonly provider: "chatgpt";
+  readonly model: string;
+  readonly contextFile: boolean;
+}
+
+export type Config = ApiKeyConfig | ChatGPTConfig;
 
 export interface LoadedConfig {
   readonly config: Config;
@@ -62,6 +71,19 @@ export function parseConfig(raw: unknown, file: string): LoadedConfig {
     .filter((key) => !KNOWN_FIELDS.has(key))
     .map((key) => `${file}: unknown field ${JSON.stringify(key)} ignored`);
 
+  const provider = fields.provider;
+  if (provider === "chatgpt") {
+    const model = requiredString(fields, "model", file);
+    const contextFile = contextFileField(fields, file);
+    for (const key of ["baseUrl", "apiKeyEnv"]) {
+      if (key in fields) warnings.push(`${file}: ${key} is ignored with "provider": "chatgpt"`);
+    }
+    return { config: { provider, model, contextFile }, warnings };
+  }
+  if (provider !== undefined) {
+    throw new ConfigError(`${file}: provider must be "chatgpt" or left out`);
+  }
+
   const baseUrl = requiredString(fields, "baseUrl", file);
   checkBaseUrl(baseUrl, file);
   const model = requiredString(fields, "model", file);
@@ -69,11 +91,16 @@ export function parseConfig(raw: unknown, file: string): LoadedConfig {
   if (!ENV_NAME.test(apiKeyEnv)) {
     throw new ConfigError(`${file}: apiKeyEnv must be an environment variable name`);
   }
+  const contextFile = contextFileField(fields, file);
+  return { config: { baseUrl, model, apiKeyEnv, contextFile }, warnings };
+}
+
+function contextFileField(fields: Record<string, unknown>, file: string): boolean {
   const contextFile = fields.contextFile ?? true;
   if (typeof contextFile !== "boolean") {
     throw new ConfigError(`${file}: contextFile must be true or false`);
   }
-  return { config: { baseUrl, model, apiKeyEnv, contextFile }, warnings };
+  return contextFile;
 }
 
 function requiredString(fields: Record<string, unknown>, name: string, file: string): string {

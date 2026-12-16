@@ -28,7 +28,9 @@ export class Output {
   }
 
   redact(secret: string): void {
-    if (secret.length >= MIN_REDACTED_CHARS) this.redactions.push(secret);
+    if (secret.length >= MIN_REDACTED_CHARS && !this.redactions.includes(secret)) {
+      this.redactions.push(secret);
+    }
   }
 
   scrub(text: string): string {
