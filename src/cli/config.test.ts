@@ -94,7 +94,7 @@ describe("parseConfig", () => {
     "http://127.0.0.1:11434/v1",
     "http://[::1]:8000/v1",
   ])("baseUrl %s is allowed", (baseUrl) => {
-    expect(parse({ ...VALID, baseUrl }).config.baseUrl).toBe(baseUrl);
+    expect(parse({ ...VALID, baseUrl }).config).toMatchObject({ baseUrl });
   });
 
   test.each([

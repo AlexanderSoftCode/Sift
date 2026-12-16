@@ -18,15 +18,22 @@ export interface CommonOptions {
 
 export type CliArgs =
   | { readonly kind: "help" }
+  | { readonly kind: "login" }
+  | { readonly kind: "logout" }
   | ({ readonly kind: "interactive" } & CommonOptions)
   | ({ readonly kind: "run"; readonly prompt: string } & CommonOptions);
 
 export const HELP = `Usage: sift [options]
        sift -p "<prompt>" [options]
+       sift login | sift logout
 
 Without -p in a terminal, starts an interactive session in the current directory.
 With -p, runs one task: the final reply goes to stdout; progress, warnings and
 errors go to stderr.
+
+Commands:
+  login                     Sign in with ChatGPT so your ChatGPT plan pays for usage
+  logout                    Sign out of ChatGPT and revoke the sign-in
 
 Options:
   -p, --prompt <text>       Run a single task non-interactively
@@ -41,6 +48,8 @@ Config file (JSON):
   { "baseUrl": "https://api.openai.com/v1", "model": "<model>", "apiKeyEnv": "OPENAI_API_KEY" }
   The API key is read from the environment variable named by apiKeyEnv.
   Optional: "contextFile": false, the same as --no-context-file.
+  To use your ChatGPT plan instead of an API key, run sift login and set:
+  { "provider": "chatgpt", "model": "<model>" }
 
 Exit codes:
   0  done                    3  turn limit reached
@@ -50,6 +59,11 @@ Exit codes:
 `;
 
 export function parseCliArgs(argv: readonly string[]): CliArgs {
+  const [first, ...rest] = argv;
+  if (first === "login" || first === "logout") {
+    if (rest.length > 0) throw new UsageError(`sift ${first} takes no arguments`);
+    return { kind: first };
+  }
   let values: Record<string, string | boolean | undefined>;
   try {
     ({ values } = parseArgs({

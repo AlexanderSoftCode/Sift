@@ -1,7 +1,17 @@
+import { realpathSync } from "node:fs";
+import path from "node:path";
 import type { RunEnd, RunResult } from "../agent/events";
 import { MAX_TURNS, runAgent } from "../agent/loop";
+import { AuthClient } from "../auth/client";
+import { AuthError } from "../auth/errors";
+import { login, logout } from "../auth/oauth";
+import { ChatGPTSession, claimPlanNotice } from "../auth/session";
+import { defaultAuthDir } from "../auth/store";
 import { LocalExecutor } from "../exec/local";
+import { APIError } from "../provider/errors";
 import { OpenAICompatProvider } from "../provider/openai";
+import { ResponsesProvider } from "../provider/responses";
+import { MANAGE_USAGE_URL } from "../provider/retry";
 import type { Provider } from "../provider/types";
 import { createTools } from "../tools/index";
 import { ReadTracker } from "../tools/read_tracker";
@@ -9,8 +19,8 @@ import { createRegistry } from "../tools/registry";
 import { RipgrepNotFoundError, resolveRipgrep } from "../tools/ripgrep";
 import { Workspace } from "../tools/workspace";
 import { type CommonOptions, HELP, parseCliArgs, UsageError } from "./args";
-import { ConfigError, defaultConfigPath, loadConfig } from "./config";
-import { buildContextMessage, localDate, loadContextFile } from "./context";
+import { type ApiKeyConfig, ConfigError, defaultConfigPath, loadConfig } from "./config";
+import { buildContextMessage, loadContextFile, localDate } from "./context";
 import { type CancelSignal, EXIT, exitCodeFor, SIGNAL_NUMBERS } from "./exit";
 import { Output, type OutputStream, Renderer } from "./output";
 import { SYSTEM_PROMPT } from "./prompt";
@@ -21,10 +31,21 @@ export interface SignalSource {
   off(signal: CancelSignal, listener: () => void): unknown;
 }
 
-export interface ProviderSettings {
-  readonly baseUrl: string;
-  readonly model: string;
-  readonly apiKey: string;
+export const CHATGPT_BASE_URL = "https://api.openai.com/v1";
+export const PLAN_NOTICE = `using your ChatGPT plan; usage limits apply, manage them at ${MANAGE_USAGE_URL}`;
+
+export type ProviderSettings =
+  | { readonly baseUrl: string; readonly model: string; readonly apiKey: string }
+  | {
+      readonly provider: "chatgpt";
+      readonly model: string;
+      readonly getApiKey: ChatGPTSession["getAccessToken"];
+    };
+
+export interface AuthHooks {
+  readonly client?: AuthClient;
+  readonly openBrowser?: (url: string) => void | Promise<void>;
+  readonly port?: number;
 }
 
 export interface CliOptions {
@@ -42,6 +63,7 @@ export interface CliOptions {
   readonly createProvider?: (settings: ProviderSettings) => Provider;
   readonly rgPath?: () => string;
   readonly runInteractive?: (opts: InteractiveOptions) => Promise<number>;
+  readonly auth?: AuthHooks;
 }
 
 export async function runCli(opts: CliOptions): Promise<number> {
@@ -57,6 +79,9 @@ export async function runCli(opts: CliOptions): Promise<number> {
   }
   if (args.kind === "help") {
     return (await out.reply(HELP.trimEnd())) ? EXIT.error : EXIT.ok;
+  }
+  if (args.kind === "login" || args.kind === "logout") {
+    return runAuthCommand(args.kind, opts, out);
   }
   if (args.kind === "interactive") {
     if (!opts.stdinIsTTY) {
@@ -192,16 +217,15 @@ async function prepareCommon(
     for (const warning of configWarnings) out.info(`sift: warning: ${warning}`);
   }
 
-  const apiKey = opts.env[config.apiKeyEnv]?.trim() ?? "";
-  if (apiKey === "") {
-    throw new ConfigError(
-      `${config.apiKeyEnv} is not set; it should hold the API key (apiKeyEnv in ${configPath})`,
-    );
-  }
-  out.redact(apiKey);
-
   const rgPath = (opts.rgPath ?? resolveRipgrep)();
   const ws = new Workspace(opts.cwd);
+  const provider =
+    config.provider === "chatgpt"
+      ? await prepareChatGPT(ws, opts, out, (notice) =>
+          logWarnings ? out.info(`sift: ${notice}`) : warnings.push(notice),
+        )
+      : prepareApiKey(config, configPath, opts, out);
+
   const contextFile =
     args.noContextFile || !config.contextFile
       ? undefined
@@ -213,13 +237,18 @@ async function prepareCommon(
   const initialModel = args.model ?? config.model;
 
   const createProvider = (model: string): Provider => {
-    const settings: ProviderSettings = { baseUrl: config.baseUrl, model, apiKey };
-    return opts.createProvider
-      ? opts.createProvider(settings)
+    const settings = provider.settings(model);
+    if (opts.createProvider) return opts.createProvider(settings);
+    return "provider" in settings
+      ? new ResponsesProvider({
+          baseUrl: CHATGPT_BASE_URL,
+          model: settings.model,
+          getApiKey: settings.getApiKey,
+        })
       : new OpenAICompatProvider({
           baseUrl: settings.baseUrl,
           model: settings.model,
-          getApiKey: () => apiKey,
+          getApiKey: () => settings.apiKey,
         });
   };
 
@@ -227,11 +256,134 @@ async function prepareCommon(
     createTools({
       rgPath,
       executor: new LocalExecutor(),
-      credentialEnvNames: [config.apiKeyEnv],
+      credentialEnvNames: provider.credentialEnvNames,
     }),
   );
 
   return { ws, contextFile, date, initialModel, createProvider, registry, warnings };
+}
+
+interface PreparedProvider {
+  readonly settings: (model: string) => ProviderSettings;
+  readonly credentialEnvNames: readonly string[];
+}
+
+function prepareApiKey(
+  config: ApiKeyConfig,
+  configPath: string,
+  opts: CliOptions,
+  out: Output,
+): PreparedProvider {
+  const apiKey = opts.env[config.apiKeyEnv]?.trim() ?? "";
+  if (apiKey === "") {
+    throw new ConfigError(
+      `${config.apiKeyEnv} is not set; it should hold the API key (apiKeyEnv in ${configPath})`,
+    );
+  }
+  out.redact(apiKey);
+  return {
+    settings: (model) => ({ baseUrl: config.baseUrl, model, apiKey }),
+    credentialEnvNames: [config.apiKeyEnv],
+  };
+}
+
+async function prepareChatGPT(
+  ws: Workspace,
+  opts: CliOptions,
+  out: Output,
+  notify: (notice: string) => void,
+): Promise<PreparedProvider> {
+  const dir = defaultAuthDir(opts.env);
+  if (contains(ws.root, dir)) {
+    throw new ConfigError(
+      `the workspace ${ws.root} contains the ChatGPT sign-in (${dir}); start sift in a project directory so its tools cannot read it`,
+    );
+  }
+  const session = new ChatGPTSession({ dir, client: opts.auth?.client ?? new AuthClient() });
+  try {
+    out.redact(session.currentAccessToken());
+    if (await claimPlanNotice(dir)) notify(PLAN_NOTICE);
+  } catch (err) {
+    if (err instanceof AuthError) throw new ConfigError(err.message, { cause: err });
+    throw err;
+  }
+  const getApiKey: ChatGPTSession["getAccessToken"] = async (request) => {
+    try {
+      const token = await session.getAccessToken(request);
+      out.redact(token);
+      return token;
+    } catch (err) {
+      if (err instanceof AuthError) throw new APIError("auth", err.message, { cause: err });
+      throw err;
+    }
+  };
+  return {
+    settings: (model) => ({ provider: "chatgpt", model, getApiKey }),
+    credentialEnvNames: [],
+  };
+}
+
+function contains(root: string, dir: string): boolean {
+  const real = (p: string) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  const rel = path.relative(real(root), real(dir));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+async function runAuthCommand(
+  kind: "login" | "logout",
+  opts: CliOptions,
+  out: Output,
+): Promise<number> {
+  const controller = new AbortController();
+  const listeners = (Object.keys(SIGNAL_NUMBERS) as CancelSignal[]).map((signal) => {
+    const listener = () => controller.abort(new AuthError("cancelled"));
+    opts.signals.on(signal, listener);
+    return { signal, listener };
+  });
+  const dir = defaultAuthDir(opts.env);
+  const client = opts.auth?.client ?? new AuthClient();
+  try {
+    if (kind === "login") {
+      const result = await login({
+        dir,
+        client,
+        print: (line) => out.info(line),
+        signal: controller.signal,
+        ...(opts.auth?.openBrowser ? { openBrowser: opts.auth.openBrowser } : {}),
+        ...(opts.auth?.port !== undefined ? { port: opts.auth.port } : {}),
+      });
+      const who = result.email ? ` as ${result.email}` : "";
+      if (!result.planUsage) {
+        out.info(
+          `sift: signed in${who}, but ChatGPT plan usage was not granted; run sift login again and allow it`,
+        );
+        return EXIT.error;
+      }
+      out.info(`sift: signed in to ChatGPT${who}`);
+      return EXIT.ok;
+    }
+    const result = await logout({ dir, client, signal: controller.signal });
+    if (!result.wasSignedIn) out.info("sift: not signed in to ChatGPT");
+    else if (result.revoked) out.info("sift: signed out of ChatGPT");
+    else {
+      out.info(
+        "sift: signed out locally, but revoking the sign-in could not be confirmed; disconnect Sift in ChatGPT Settings",
+      );
+    }
+    return EXIT.ok;
+  } catch (err) {
+    if (!(err instanceof AuthError)) throw err;
+    out.info(`sift: ${err.message}`);
+    return EXIT.error;
+  } finally {
+    for (const { signal, listener } of listeners) opts.signals.off(signal, listener);
+  }
 }
 
 function describeEnd(end: RunEnd): string | undefined {
