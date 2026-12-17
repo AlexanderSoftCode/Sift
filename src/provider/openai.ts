@@ -137,12 +137,15 @@ export class OpenAICompatProvider implements Provider {
 
   async *stream(req: ModelRequest, signal: AbortSignal): AsyncGenerator<ProviderEvent> {
     const origin = replayOrigin(this.opts, this.url);
+    const needsReasoning =
+      req.tools.length > 0 && new URL(this.url).hostname === "api.deepseek.com";
     const body = JSON.stringify({
       model: this.opts.model,
       messages: req.messages.map((m) => {
         if (m.role !== "assistant") return m;
         const { origin: source, responsesItems: _, ...rest } = m;
         if (source !== origin) delete rest.reasoning_content;
+        if (needsReasoning) rest.reasoning_content ??= "";
         return rest;
       }),
       ...(req.tools.length > 0 ? { tools: req.tools } : {}),
