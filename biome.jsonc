@@ -212,6 +212,37 @@
       }
     },
 
+    // ── Architectural boundary: src/cli/session.ts ─────────────────────────
+    // Session runs without a terminal and receives its provider factory from the CLI.
+    {
+      "includes": ["src/cli/session.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**/tui/**",
+                      "./run",
+                      "./main",
+                      "**/auth/**",
+                      "**/exec/**",
+                      "**/provider/**",
+                      "!**/provider/types"
+                    ],
+                    "message": "Keep Session independent of presentation, startup, and provider implementations."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+
     // ── Architectural boundary: src/cli/tui ────────────────────────────────
     // TUI rendering and widgets must not couple to the agent loop, auth, exec,
     // or concrete providers. The interactive driver delegates turns to Session.
