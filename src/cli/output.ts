@@ -31,7 +31,12 @@ export class Output {
   redact(secret: string): void {
     if (secret.length >= MIN_REDACTED_CHARS && !this.redactions.includes(secret)) {
       this.redactions.push(secret);
+      this.redactions.sort((a, b) => b.length - a.length);
     }
+  }
+
+  get redactionOverlap() {
+    return Math.max(0, (this.redactions[0]?.length ?? 1) - 1);
   }
 
   scrub(text: string): string {
@@ -49,6 +54,7 @@ export class Output {
 
   /** Resolves to the write error, or undefined when written or when the reader closed the pipe */
   reply(text: string): Promise<Error | undefined> {
+    text = this.scrub(text);
     const chunk = text.endsWith("\n") ? text : `${text}\n`;
     return new Promise((resolve) => {
       const settle = (err?: Error | null) =>

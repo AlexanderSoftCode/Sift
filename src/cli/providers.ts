@@ -1,0 +1,170 @@
+import { realpathSync } from "node:fs";
+import path from "node:path";
+import { AuthClient } from "../auth/client";
+import { AuthError } from "../auth/errors";
+import { ChatGPTSession, claimPlanNotice } from "../auth/session";
+import { defaultAuthDir } from "../auth/store";
+import { effortLevels } from "../provider/effort";
+import { APIError } from "../provider/errors";
+import { listModels, type ModelInfo } from "../provider/models";
+import { type FetchLike, OpenAICompatProvider } from "../provider/openai";
+import { ResponsesProvider } from "../provider/responses";
+import { MANAGE_USAGE_URL } from "../provider/retry";
+import type { Provider } from "../provider/types";
+import { type Config, ConfigError } from "./config";
+import type { Output } from "./output";
+
+export const CHATGPT_BASE_URL = "https://api.openai.com/v1";
+export const PLAN_NOTICE = `using your ChatGPT plan; usage limits apply, manage them at ${MANAGE_USAGE_URL}`;
+
+export type ProviderSettings = { readonly effort?: string } & (
+  | { readonly baseUrl: string; readonly model: string; readonly apiKey: string }
+  | {
+      readonly provider: "chatgpt";
+      readonly model: string;
+      readonly getApiKey: ChatGPTSession["getAccessToken"];
+    }
+);
+
+export interface Selection {
+  readonly provider: string;
+  readonly model: string;
+  readonly effort?: string;
+}
+interface Options {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly root: string;
+  readonly configPath: string;
+  readonly out: Output;
+  readonly client?: AuthClient;
+  readonly fetch?: FetchLike;
+  readonly createProvider?: (settings: ProviderSettings) => Provider;
+}
+
+export class ProviderSet {
+  readonly credentialEnvNames: readonly string[];
+  private readonly keys = new Map<string, string>();
+  private readonly dir: string;
+  private readonly chat: ChatGPTSession;
+  constructor(
+    private readonly config: Config,
+    private readonly opts: Options,
+  ) {
+    this.credentialEnvNames = Object.values(config.providers).map((entry) => entry.apiKeyEnv);
+    for (const [name, entry] of Object.entries(config.providers)) {
+      const key = opts.env[entry.apiKeyEnv]?.trim();
+      if (key) {
+        this.keys.set(name, key);
+        opts.out.redact(key);
+      }
+    }
+    this.dir = defaultAuthDir(opts.env);
+    this.chat = new ChatGPTSession({ dir: this.dir, client: opts.client ?? new AuthClient() });
+  }
+
+  private check(name: string) {
+    if (name !== "chatgpt") {
+      if (!Object.hasOwn(this.config.providers, name)) throw new ConfigError("unknown provider");
+      if (!this.keys.has(name))
+        throw new ConfigError(
+          `${this.config.providers[name]?.apiKeyEnv} is not set; it should hold the API key (apiKeyEnv in ${this.opts.configPath})`,
+        );
+      return;
+    }
+    if (process.platform === "win32")
+      throw new ConfigError("ChatGPT sign-in is unavailable on Windows");
+    if (contains(this.opts.root, this.dir))
+      throw new ConfigError(
+        `the workspace ${this.opts.root} contains the ChatGPT sign-in (${this.dir}); start sift in a project directory so its tools cannot read it`,
+      );
+    try {
+      this.opts.out.redact(this.chat.currentAccessToken());
+    } catch (err) {
+      if (err instanceof AuthError) throw new ConfigError(err.message, { cause: err });
+      throw err;
+    }
+  }
+
+  list() {
+    return [...Object.keys(this.config.providers), "chatgpt"].map((name) => {
+      try {
+        this.check(name);
+        return { name, ready: true as const };
+      } catch (err) {
+        if (err instanceof ConfigError) return { name, ready: false as const, reason: err.message };
+        throw err;
+      }
+    });
+  }
+
+  async activate(name: string): Promise<string | undefined> {
+    this.check(name);
+    if (name !== "chatgpt") return;
+    try {
+      return (await claimPlanNotice(this.dir)) ? PLAN_NOTICE : undefined;
+    } catch (err) {
+      if (err instanceof AuthError) throw new ConfigError(err.message, { cause: err });
+      throw err;
+    }
+  }
+
+  private readonly token: ChatGPTSession["getAccessToken"] = async (request) => {
+    try {
+      const token = await this.chat.getAccessToken(request);
+      this.opts.out.redact(token);
+      return token;
+    } catch (err) {
+      if (err instanceof AuthError) throw new APIError("auth", err.message, { cause: err });
+      throw err;
+    }
+  };
+  private credentials(provider: string) {
+    this.check(provider);
+
+    if (provider === "chatgpt") return { provider: "chatgpt" as const, getApiKey: this.token };
+    const entry = this.config.providers[provider];
+    const apiKey = this.keys.get(provider);
+    if (!entry || !apiKey) throw new ConfigError("provider unavailable");
+    return { baseUrl: entry.baseUrl, apiKey };
+  }
+
+  create(selection: Selection): Provider {
+    const { provider, model, effort } = selection;
+    const settings: ProviderSettings = {
+      ...this.credentials(provider),
+      model,
+      ...(effort !== undefined ? { effort } : {}),
+    };
+    if (this.opts.createProvider) return this.opts.createProvider(settings);
+    return "provider" in settings
+      ? new ResponsesProvider({ ...settings, baseUrl: CHATGPT_BASE_URL })
+      : new OpenAICompatProvider({
+          baseUrl: settings.baseUrl,
+          model: settings.model,
+          effort: settings.effort,
+          getApiKey: () => settings.apiKey,
+        });
+  }
+
+  async listModels(provider: string, signal: AbortSignal): Promise<readonly ModelInfo[]> {
+    const settings = this.credentials(provider);
+    const opts =
+      settings.provider === "chatgpt"
+        ? { baseUrl: CHATGPT_BASE_URL, getApiKey: settings.getApiKey }
+        : { baseUrl: settings.baseUrl, getApiKey: () => settings.apiKey };
+    const models = await listModels({ ...opts, fetch: this.opts.fetch }, signal);
+    return models.map((model) => ({ ...model, efforts: effortLevels(model, opts.baseUrl) }));
+  }
+}
+
+function contains(root: string, dir: string): boolean {
+  const real = (p: string) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  const rel = path.relative(real(root), real(dir));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}

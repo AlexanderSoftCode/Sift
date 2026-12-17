@@ -62,13 +62,13 @@ describe("Output", () => {
     expect(() => out.info("x")).not.toThrow();
   });
 
-  test("reply adds a missing final newline and does not redact", async () => {
+  test("reply adds a missing final newline and redacts", async () => {
     const stdout = new MemoryStream();
     const out = new Output(stdout, new MemoryStream());
     out.redact("my-secret");
     expect(await out.reply("the my-secret is out")).toBeUndefined();
     expect(await out.reply("two\n")).toBeUndefined();
-    expect(stdout.text).toBe("the my-secret is out\ntwo\n");
+    expect(stdout.text).toBe("the [redacted] is out\ntwo\n");
   });
 
   test("EPIPE on stdout is not an error", async () => {

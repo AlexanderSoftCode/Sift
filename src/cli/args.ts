@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { API_EXAMPLE } from "./config";
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -45,7 +46,7 @@ Options:
   -h, --help                Show this help
 
 Config file (JSON):
-  { "baseUrl": "https://api.openai.com/v1", "model": "<model>", "apiKeyEnv": "OPENAI_API_KEY" }
+  ${API_EXAMPLE}
   The API key is read from the environment variable named by apiKeyEnv.
   Optional: "contextFile": false, the same as --no-context-file.
   To use your ChatGPT plan instead of an API key, run sift login and set:

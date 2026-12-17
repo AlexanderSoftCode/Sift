@@ -144,7 +144,13 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
   });
 
   const handleTurn = async (prompt: string) => {
-    const turn = createTurnView(transcript, showThinking, clean, scheduleFrame);
+    const turn = createTurnView(
+      transcript,
+      showThinking,
+      clean,
+      scheduleFrame,
+      () => opts.out.redactionOverlap,
+    );
     busy = turn;
     transcript.push({ kind: "user", text: clean(prompt) });
 
@@ -218,8 +224,12 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
             ],
           });
         } else {
-          session.setModel(arg);
-          notice("ok", `Switched model to ${session.model}`);
+          try {
+            session.setModel(arg);
+            notice("ok", `Switched model to ${clean(session.model)}`);
+          } catch (err) {
+            notice("error", clean(err instanceof Error ? err.message : String(err)));
+          }
         }
         break;
       case "thinking":

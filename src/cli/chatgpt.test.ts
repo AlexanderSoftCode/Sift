@@ -12,6 +12,8 @@ import { ScriptedProvider, text } from "../provider/scripted";
 import { resolveRipgrep } from "../tools/ripgrep";
 import { HELP, parseCliArgs, UsageError } from "./args";
 import { parseConfig } from "./config";
+import { ProviderSet } from "./providers";
+import { Output } from "./output";
 import type { CancelSignal, SignalSource } from "./exit";
 import {
   CHATGPT_BASE_URL,
@@ -139,12 +141,12 @@ describe("arguments", () => {
 describe("config", () => {
   test("chatgpt needs only a model", () => {
     expect(parseConfig({ provider: "chatgpt", model: "gpt-test" }, FILE)).toEqual({
-      config: { provider: "chatgpt", model: "gpt-test", contextFile: true },
+      config: { provider: "chatgpt", model: "gpt-test", providers: {}, contextFile: true },
       warnings: [],
     });
     expect(
       parseConfig({ provider: "chatgpt", model: "m", contextFile: false }, FILE).config,
-    ).toEqual({ provider: "chatgpt", model: "m", contextFile: false });
+    ).toEqual({ provider: "chatgpt", providers: {}, model: "m", contextFile: false });
   });
 
   test("baseUrl and apiKeyEnv are ignored with a warning", () => {
@@ -160,7 +162,7 @@ describe("config", () => {
 
   test("other providers and a missing model are refused", () => {
     expect(() => parseConfig({ provider: "openai", model: "m" }, FILE)).toThrow(
-      `${FILE}: provider must be "chatgpt" or left out`,
+      `${FILE}: unknown provider "openai". Known providers: chatgpt`,
     );
     expect(() => parseConfig({ provider: "chatgpt" }, FILE)).toThrow(`${FILE}: model is required`);
   });
@@ -295,7 +297,11 @@ describe("ChatGPT mode", () => {
     saveAuth(authDir, SIGNED_IN);
     writeFileSync(
       configFile,
-      JSON.stringify({ baseUrl: "https://api.example.com/v1", model: "m", apiKeyEnv: "K" }),
+      JSON.stringify({
+        provider: "example",
+        model: "m",
+        providers: { example: { baseUrl: "https://api.example.com/v1", apiKeyEnv: "K" } },
+      }),
     );
     const r = await cli(["-p", "x", "--config", configFile], {
       cwd: base,
@@ -351,9 +357,9 @@ describe("sift login and logout", () => {
     saveAuth(authDir, SIGNED_IN);
     const file = path.join(authDir, "config.json");
     const config = JSON.stringify({
-      baseUrl: "https://api.example.com/v1",
+      provider: "example",
       model: "m",
-      apiKeyEnv: "K",
+      providers: { example: { baseUrl: "https://api.example.com/v1", apiKeyEnv: "K" } },
     });
     writeFileSync(file, config);
     const r = await cli(["login"], { auth: approve() });
@@ -434,4 +440,40 @@ describe("sift login and logout", () => {
       `sift: ${file} is readable by other users; run: chmod 600 ${file}\n`,
     ]);
   });
+});
+
+test("availability and discovery leave the plan notice for the first activation", async () => {
+  saveAuth(authDir, SIGNED_IN);
+  const entry = { baseUrl: "https://example.test", apiKeyEnv: "EXAMPLE_KEY" };
+  const providers = new ProviderSet(
+    {
+      provider: "example",
+      model: "m",
+      contextFile: true,
+      providers: { example: entry, missing: { ...entry, apiKeyEnv: "OTHER_KEY" } },
+    },
+    {
+      root,
+      configPath: configFile,
+      env: { XDG_CONFIG_HOME: xdg, EXAMPLE_KEY: "test-credential" },
+      client: fake.client({ now: Date.now }),
+      out: new Output(new MemoryStream(), new MemoryStream()),
+      fetch: async (url, init) => {
+        expect(url).toBe("https://api.openai.com/v1/models");
+        expect(new Headers(init.headers).get("authorization")).toBe(`Bearer ${TOKEN}`);
+        return Response.json({ models: [{ slug: "gpt-test", visibility: "list" }] });
+      },
+    },
+  );
+  expect(providers.list()).toEqual([
+    { name: "example", ready: true },
+    { name: "missing", ready: false, reason: expect.stringContaining("OTHER_KEY is not set") },
+    { name: "chatgpt", ready: true },
+  ]);
+  expect(await providers.listModels("chatgpt", new AbortController().signal)).toEqual([
+    { id: "gpt-test" },
+  ]);
+  expect(loadAuth(authDir)?.noticeShown).toBe(false);
+  expect(await providers.activate("chatgpt")).toBe(PLAN_NOTICE);
+  expect(await providers.activate("chatgpt")).toBeUndefined();
 });

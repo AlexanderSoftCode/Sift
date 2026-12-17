@@ -53,9 +53,9 @@ async function writeConfig(extra: Record<string, unknown>) {
   await writeFile(
     configFile,
     JSON.stringify({
-      baseUrl: "https://api.example.com/v1",
+      provider: "example",
       model: "test-model",
-      apiKeyEnv: "SIFT_TEST_KEY",
+      providers: { example: { baseUrl: "https://api.example.com/v1", apiKeyEnv: "SIFT_TEST_KEY" } },
       ...extra,
     }),
   );
@@ -357,7 +357,7 @@ describe("runCli: usage and config errors exit 2 before any request", () => {
     expect(r.code).toBe(2);
     expect(r.provider?.requests.length).toBe(0);
     expect(r.stderr).toBe(
-      `sift: no config file at ${missing}\nFor a ChatGPT plan, sign in with sift login if needed and use { "provider": "chatgpt", "model": "<model>" }.\nFor an API key, set baseUrl, model and apiKeyEnv.\n`,
+      `sift: no config file at ${missing}\nFor a ChatGPT plan, sign in with sift login if needed and use { "provider": "chatgpt", "model": "<model>" }.\nFor an API key, use { "provider": "openai", "model": "<model>", "providers": { "openai": { "baseUrl": "https://api.openai.com/v1", "apiKeyEnv": "OPENAI_API_KEY" } } }.\n`,
     );
   });
 
@@ -428,4 +428,43 @@ describe("runCli: usage and config errors exit 2 before any request", () => {
     expect(r.stdout).toStartWith("Usage: sift");
     expect(r.stderr).toBe("");
   });
+});
+
+test("inactive provider credentials are hidden from bash, diagnostics and replies", async () => {
+  const secret = "inactive-secret-value";
+  const saved = process.env.SIFT_INACTIVE;
+  process.env.SIFT_INACTIVE = secret;
+  try {
+    const baseUrl = "https://api.example.com/v1";
+    await writeConfig({
+      providers: {
+        example: { baseUrl, apiKeyEnv: "SIFT_TEST_KEY" },
+        other: { baseUrl, apiKeyEnv: "SIFT_INACTIVE" },
+        missing: { baseUrl, apiKeyEnv: "NO_KEY" },
+      },
+    });
+    const r = await run(
+      [
+        {
+          reply: {
+            ...calls(toolCall("c", "bash", { command: 'echo "[$SIFT_INACTIVE]"' })),
+            content: secret,
+          },
+        },
+        { reply: text(secret) },
+      ],
+      [],
+      { env: { SIFT_TEST_KEY: KEY, SIFT_INACTIVE: secret } },
+    );
+    expect(r.provider?.requests[1]?.messages.at(-1)).toMatchObject({
+      role: "tool",
+      content: "[]\n[exit code 0]",
+    });
+    expect(r.stdout).toBe("[redacted]\n");
+    expect(r.stderr).toContain("[redacted]");
+    expect(r.stderr).not.toContain(secret);
+  } finally {
+    if (saved === undefined) delete process.env.SIFT_INACTIVE;
+    else process.env.SIFT_INACTIVE = saved;
+  }
 });

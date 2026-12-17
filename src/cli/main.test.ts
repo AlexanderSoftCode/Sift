@@ -63,9 +63,11 @@ beforeEach(async () => {
   await writeFile(
     configFile,
     JSON.stringify({
-      baseUrl: `http://127.0.0.1:${server.port}/v1`,
+      provider: "example",
       model: "fake",
-      apiKeyEnv: "SIFT_E2E_KEY",
+      providers: {
+        example: { baseUrl: `http://127.0.0.1:${server.port}/v1`, apiKeyEnv: "SIFT_E2E_KEY" },
+      },
     }),
   );
 });

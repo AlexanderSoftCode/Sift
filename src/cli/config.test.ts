@@ -5,7 +5,13 @@ import path from "node:path";
 import { ConfigError, defaultConfigPath, loadConfig, parseConfig } from "./config";
 
 const FILE = "/home/u/.config/sift/config.json";
-const VALID = { baseUrl: "https://api.example.com/v1", model: "m", apiKeyEnv: "EXAMPLE_KEY" };
+const entry = { baseUrl: "https://api.example.com/v1", apiKeyEnv: "EXAMPLE_KEY" };
+const VALID = { provider: "example", model: "m", providers: { example: entry } };
+const withEntry = (changes: Record<string, unknown>) => ({
+  ...VALID,
+  providers: { example: { ...entry, ...changes } },
+});
+const LOCATION = `${FILE}: providers.example`;
 
 function parse(raw: unknown) {
   return parseConfig(raw, FILE);
@@ -32,9 +38,11 @@ describe("parseConfig", () => {
   test("trims surrounding whitespace on baseUrl, model and apiKeyEnv", () => {
     expect(
       parse({
-        baseUrl: "  https://api.example.com/v1  ",
+        ...withEntry({
+          baseUrl: "  https://api.example.com/v1  ",
+          apiKeyEnv: "\tEXAMPLE_KEY\n",
+        }),
         model: " m ",
-        apiKeyEnv: "\tEXAMPLE_KEY\n",
       }),
     ).toEqual({ config: { ...VALID, contextFile: true }, warnings: [] });
   });
@@ -53,8 +61,11 @@ describe("parseConfig", () => {
   test.each(["baseUrl", "model", "apiKeyEnv"])(
     "a missing %s is an error naming file and field",
     (field) => {
-      const { [field as keyof typeof VALID]: _, ...rest } = VALID;
-      expect(() => parse(rest)).toThrow(new ConfigError(`${FILE}: ${field} is required`));
+      const rest =
+        field === "model" ? { ...VALID, model: undefined } : withEntry({ [field]: undefined });
+      expect(() => parse(rest)).toThrow(
+        new ConfigError(`${field === "model" ? FILE : LOCATION}: ${field} is required`),
+      );
     },
   );
 
@@ -64,9 +75,9 @@ describe("parseConfig", () => {
     ["baseUrl", "  "],
     ["apiKeyEnv", null],
   ])("%s = %j must be a non-empty string", (field, value) => {
-    expect(() => parse({ ...VALID, [field]: value })).toThrow(
-      `${FILE}: ${field} must be a non-empty string`,
-    );
+    expect(() =>
+      parse(field === "model" ? { ...VALID, model: value } : withEntry({ [field]: value })),
+    ).toThrow(`${field === "model" ? FILE : LOCATION}: ${field} must be a non-empty string`);
   });
 
   test("contextFile must be a boolean", () => {
@@ -78,8 +89,8 @@ describe("parseConfig", () => {
   test.each(["1KEY", "MY-KEY", "KEY NAME", "$KEY"])(
     "apiKeyEnv %s is not an env var name",
     (name) => {
-      expect(() => parse({ ...VALID, apiKeyEnv: name })).toThrow(
-        `${FILE}: apiKeyEnv must be an environment variable name`,
+      expect(() => parse(withEntry({ apiKeyEnv: name }))).toThrow(
+        `${LOCATION}: apiKeyEnv must be an environment variable name`,
       );
     },
   );
@@ -94,7 +105,7 @@ describe("parseConfig", () => {
     "http://127.0.0.1:11434/v1",
     "http://[::1]:8000/v1",
   ])("baseUrl %s is allowed", (baseUrl) => {
-    expect(parse({ ...VALID, baseUrl }).config).toMatchObject({ baseUrl });
+    expect(parse(withEntry({ baseUrl })).config.providers.example?.baseUrl).toBe(baseUrl);
   });
 
   test.each([
@@ -103,8 +114,8 @@ describe("parseConfig", () => {
     "http://localhost.evil.com/v1",
     "ftp://example.com",
   ])("baseUrl %s is rejected for not using https", (baseUrl) => {
-    expect(() => parse({ ...VALID, baseUrl })).toThrow(
-      `${FILE}: baseUrl must use https (plain http is allowed only for localhost, 127.0.0.1 and [::1])`,
+    expect(() => parse(withEntry({ baseUrl }))).toThrow(
+      `${LOCATION}: baseUrl must use https (plain http is allowed only for localhost, 127.0.0.1 and [::1])`,
     );
   });
 
@@ -112,11 +123,11 @@ describe("parseConfig", () => {
     for (const baseUrl of ["https://user:secret@example.com/v1", "https://token@example.com/v1"]) {
       let message = "";
       try {
-        parse({ ...VALID, baseUrl });
+        parse(withEntry({ baseUrl }));
       } catch (err) {
         message = (err as Error).message;
       }
-      expect(message).toBe(`${FILE}: baseUrl must not contain a user name or password`);
+      expect(message).toBe(`${LOCATION}: baseUrl must not contain a user name or password`);
     }
   });
 
@@ -126,14 +137,14 @@ describe("parseConfig", () => {
     "https://api.example.com/v1#section",
     "https://api.example.com/v1#",
   ])("baseUrl %s is rejected for query string or fragment", (baseUrl) => {
-    expect(() => parse({ ...VALID, baseUrl })).toThrow(
-      `${FILE}: baseUrl must not contain a query string or fragment`,
+    expect(() => parse(withEntry({ baseUrl }))).toThrow(
+      `${LOCATION}: baseUrl must not contain a query string or fragment`,
     );
   });
 
   test("a baseUrl that is not a URL is rejected", () => {
-    expect(() => parse({ ...VALID, baseUrl: "api.example.com" })).toThrow(
-      `${FILE}: baseUrl is not a valid URL`,
+    expect(() => parse(withEntry({ baseUrl: "api.example.com" }))).toThrow(
+      `${LOCATION}: baseUrl is not a valid URL`,
     );
   });
 });
@@ -156,7 +167,7 @@ describe("loadConfig", () => {
   test("a missing file says how to create it", async () => {
     const file = path.join(dir, "nope.json");
     await expect(loadConfig(file)).rejects.toThrow(
-      `no config file at ${file}\nFor a ChatGPT plan, sign in with sift login if needed and use { "provider": "chatgpt", "model": "<model>" }.\nFor an API key, set baseUrl, model and apiKeyEnv.`,
+      `no config file at ${file}\nFor a ChatGPT plan, sign in with sift login if needed and use { "provider": "chatgpt", "model": "<model>" }.\nFor an API key, use { "provider": "openai", "model": "<model>", "providers": { "openai": { "baseUrl": "https://api.openai.com/v1", "apiKeyEnv": "OPENAI_API_KEY" } } }.`,
     );
   });
 
@@ -173,4 +184,28 @@ describe("loadConfig", () => {
     await chmod(file, 0o000);
     await expect(loadConfig(file)).rejects.toThrow(`cannot read ${file}: EACCES`);
   });
+});
+
+test("migration shows a replacement without disclosing the old endpoint", () => {
+  const old = { baseUrl: "https://user:password@example.org", model: "foo", apiKeyEnv: "API_KEY" };
+  expect(() => parse(old)).toThrow(/old API-key config format.*"providers"/);
+  expect(() => parse(old)).not.toThrow(/password/);
+});
+test("validate inactive entries, reserve ChatGPT and warn on nested typos", () => {
+  for (const name of ["chatgpt", "Bad", "bad/name", "__proto__"])
+    expect(() => parse({ ...VALID, providers: { example: entry, [name]: entry } })).toThrow(
+      ConfigError,
+    );
+  expect(() =>
+    parse({
+      ...VALID,
+      providers: { example: entry, other: { ...entry, baseUrl: "http://example.org" } },
+    }),
+  ).toThrow("providers.other");
+  expect(parse(withEntry({ typo: true })).warnings).toEqual([
+    `${LOCATION}: unknown field "typo" ignored`,
+  ]);
+  expect(() => parse({ ...VALID, provider: "constructor" })).toThrow(
+    "Known providers: example, chatgpt",
+  );
 });
