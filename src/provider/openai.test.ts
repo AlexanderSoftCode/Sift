@@ -176,8 +176,8 @@ async function run(
     for await (const e of provider.stream(req, signal)) events.push(e);
     return { events };
   } catch (err) {
-    expect(err).toBeInstanceOf(APIError);
-    return { events, error: err as APIError };
+    if (!(err instanceof APIError)) throw err;
+    return { events, error: err };
   }
 }
 
@@ -729,7 +729,7 @@ describe("auth", () => {
     for (const replies of cases) {
       const { provider } = setup(replies);
       const { error: err } = await run(provider);
-      expect(err).toBeDefined();
+      expect(err).toBeInstanceOf(APIError);
       const seen = [err?.message, String(err?.cause), JSON.stringify(err)].join(" ");
       expect(seen).not.toContain(KEY);
     }

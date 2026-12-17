@@ -69,7 +69,8 @@ export class LocalExecutor implements Executor {
         signalGroup(pgid, "SIGKILL");
         await waitGone(pgid, REAP_LIMIT_MS);
       })();
-      terminating.catch(() => {});
+      // Timer and abort callbacks can start termination before we await it.
+      terminating.catch(() => undefined);
       return terminating;
     };
 
@@ -105,6 +106,8 @@ export class LocalExecutor implements Executor {
         ? "aborted"
         : await drain(cap.done, this.drainTimeoutMs, abortWait.promise);
       switch (outcome) {
+        case "done":
+          break;
         case "aborted":
           await cap.cancel();
           break;

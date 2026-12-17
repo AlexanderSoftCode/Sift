@@ -103,10 +103,10 @@ export function capture(
   }
 
   const tasks = readers.map(streamer);
-  const done = Promise.all(tasks).then(() => {});
+  const done = Promise.all(tasks).then(() => undefined);
 
   async function cancel(): Promise<void> {
-    await Promise.all(readers.map((r) => r.cancel().catch(() => {})));
+    await Promise.allSettled(readers.map((r) => r.cancel()));
   }
   function result(): Captured {
     const tailBytes = ring.bytes();

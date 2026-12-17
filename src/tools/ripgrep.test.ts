@@ -139,15 +139,14 @@ describe("runRipgrep", () => {
   test("exit 2 is error carrying rg's stderr", async () => {
     await put("a.ts");
     const result = await runRipgrep(rg, ["--files", "--glob", "{a"], ws);
-    expect(result.kind).toBe("error");
-    if (result.kind === "error") expect(result.stderr).toContain("unclosed");
+    expect(result).toMatchObject({ kind: "error", stderr: expect.stringContaining("unclosed") });
   });
 
   test("output larger than the pipe buffer does not deadlock", async () => {
     await put("big.txt", "x\n".repeat(100_000));
     const result = await runRipgrep(rg, ["x"], ws);
-    expect(result.kind).toBe("ok");
-    if (result.kind === "ok") expect(result.stdout.length).toBeGreaterThan(64 * 1024);
+    if (result.kind !== "ok") throw new Error(`Expected ripgrep success, got ${result.kind}`);
+    expect(result.stdout.length).toBeGreaterThan(64 * 1024);
   });
 
   test("a process still running at the timeout is killed and reported as timeout", async () => {
@@ -220,8 +219,7 @@ describe("runRipgrep", () => {
 
     test.skipIf(asRoot)("do not mask a real error such as a bad glob", async () => {
       const result = await runRipgrep(rg, ["--files", "--glob", "{a"], ws);
-      expect(result.kind).toBe("error");
-      if (result.kind === "error") expect(result.stderr).toContain("unclosed");
+      expect(result).toMatchObject({ kind: "error", stderr: expect.stringContaining("unclosed") });
     });
   });
 

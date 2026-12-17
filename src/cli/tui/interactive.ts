@@ -204,6 +204,11 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
 
     const onEvent = (event: AgentEvent) => {
       switch (event.type) {
+        case "agent_start":
+        case "agent_end":
+        case "turn_start":
+        case "message_end":
+          return;
         case "reasoning_delta": {
           turn.status = "Thinking…";
           if (reply) endBlocks();

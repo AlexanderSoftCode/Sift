@@ -79,8 +79,8 @@ describe("executeGlob", () => {
     try {
       await glob(args, rgPath);
     } catch (err) {
-      expect(err).toBeInstanceOf(Error);
-      return err as Error;
+      if (!(err instanceof Error)) throw err;
+      return err;
     }
     throw new Error(`expected glob(${JSON.stringify(args)}) to reject`);
   }

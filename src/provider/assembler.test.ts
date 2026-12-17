@@ -43,8 +43,8 @@ function thrown(fn: () => unknown): APIError {
   try {
     fn();
   } catch (err) {
-    expect(err).toBeInstanceOf(APIError);
-    return err as APIError;
+    if (!(err instanceof APIError)) throw err;
+    return err;
   }
   throw new Error("expected a throw");
 }

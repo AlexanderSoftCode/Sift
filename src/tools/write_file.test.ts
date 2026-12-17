@@ -93,8 +93,8 @@ describe("executeWriteFile", () => {
     try {
       await write(rel, content);
     } catch (err) {
-      expect(err).toBeInstanceOf(Error);
-      return err as Error;
+      if (!(err instanceof Error)) throw err;
+      return err;
     }
     throw new Error(`expected write_file(${rel}) to reject`);
   }

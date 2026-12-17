@@ -1,10 +1,17 @@
 import path from "node:path";
-import { AGENT_NAME, type AuthClient, DYNAMIC_CLIENT_ID, hasPlanScope, SCOPES, tokensFrom } from "./client";
+import {
+  AGENT_NAME,
+  type AuthClient,
+  DYNAMIC_CLIENT_ID,
+  hasPlanScope,
+  SCOPES,
+  tokensFrom,
+} from "./client";
 import { AuthError } from "./errors";
 import { withFileLock } from "./lock";
 import { pkceChallenge, randomToken } from "./pkce";
 import { isSignedIn } from "./session";
-import { LOCK_FILE, loadAuth, newAuthState, saveAuth, type Tokens } from "./store";
+import { LOCK_FILE, loadAuth, newAuthState, saveAuth } from "./store";
 import { timingSafeEqual } from "node:crypto";
 
 export const CALLBACK_PATH = "/auth/callback";
@@ -29,9 +36,9 @@ export interface LoginResult {
 }
 
 export interface LogoutOptions {
-  readonly dir: string,
-  readonly client: AuthClient,
-  readonly signal?: AbortSignal,
+  readonly dir: string;
+  readonly client: AuthClient;
+  readonly signal?: AbortSignal;
   readonly uid?: number;
   readonly sleep?: (ms: number) => Promise<void>;
 }
@@ -49,9 +56,8 @@ interface Callback {
 export async function login(opts: LoginOptions): Promise<LoginResult> {
   opts.signal?.throwIfAborted();
   const { dir, client } = opts;
-  const store = { uid: opts.uid }
+  const store = { uid: opts.uid };
   const lockPath = path.join(dir, LOCK_FILE);
-;
   let initial = loadAuth(opts.dir, { uid: opts.uid });
 
   if (initial === undefined) {
@@ -63,7 +69,6 @@ export async function login(opts: LoginOptions): Promise<LoginResult> {
   const nonce = randomToken(32);
   const verifier = randomToken(32);
 
-
   const ctrl = new AbortController();
   const onAbort = () => ctrl.abort(opts.signal?.reason);
   opts.signal?.addEventListener("abort", onAbort, { once: true });
@@ -73,7 +78,8 @@ export async function login(opts: LoginOptions): Promise<LoginResult> {
   );
 
   const { promise: callback, resolve, reject } = Promise.withResolvers<Callback>();
-  callback.catch(() => {});
+  // Abort can reject the callback before the browser launch finishes.
+  callback.catch(() => undefined);
   ctrl.signal.addEventListener("abort", () => reject(ctrl.signal.reason), { once: true });
   let settled = false;
   const handle = (req: Request): Response => {
@@ -82,7 +88,7 @@ export async function login(opts: LoginOptions): Promise<LoginResult> {
       return page("not found", 404);
     }
     if (settled || !sameSecret(url.searchParams.get("state") ?? "", state)) {
-      return page("Sign-in failed. Check your terminal.", 400)
+      return page("Sign-in failed. Check your terminal.", 400);
     }
     settled = true;
     const error = url.searchParams.get("error");
@@ -92,7 +98,8 @@ export async function login(opts: LoginOptions): Promise<LoginResult> {
           error === "access_denied"
             ? "sign-in was cancelled in the browser"
             : `sign-in failed: ${error}`,
-        ));
+        ),
+      );
       return page("Sign-in failed. Check your terminal.", 400);
     }
     const code = url.searchParams.get("code");
@@ -104,17 +111,17 @@ export async function login(opts: LoginOptions): Promise<LoginResult> {
     resolve({
       code,
       ...(clientId ? { clientId } : {}),
-    })
+    });
     return page("Signed in. You can close this tab.", 200);
-  }
+  };
   const server = serve(opts.port ?? DEFAULT_CALLBACK_PORT, handle);
   try {
     const redirectUri = `http://127.0.0.1:${server.port}${CALLBACK_PATH}`;
     const params = new URLSearchParams({
       client_id: issuedId ?? DYNAMIC_CLIENT_ID,
-      ...(issuedId === undefined ? { agent_name_hint: AGENT_NAME } : {} ),
+      ...(issuedId === undefined ? { agent_name_hint: AGENT_NAME } : {}),
       ext_agent_host_id: initial.hostId,
-      ...(initial.account?.email !== undefined ? { login_hint: initial.account.email } : {} ),
+      ...(initial.account?.email !== undefined ? { login_hint: initial.account.email } : {}),
       response_type: "code",
       redirect_uri: redirectUri,
       scope: SCOPES,
@@ -123,7 +130,7 @@ export async function login(opts: LoginOptions): Promise<LoginResult> {
       nonce,
       code_challenge_method: "S256",
       code_challenge: await pkceChallenge(verifier),
-    })
+    });
     const authorizeUrl = `${client.endpoints.authorizeUrl}?${params}`;
     opts.print("Opening your browser to sign in with ChatGPT. If it does not open, visit:");
     opts.print(authorizeUrl);
@@ -137,7 +144,9 @@ export async function login(opts: LoginOptions): Promise<LoginResult> {
 
     if (issuedId === undefined) {
       if (cb.clientId === undefined || cb.clientId === "" || cb.clientId === DYNAMIC_CLIENT_ID) {
-        throw new AuthError("the sign-in did not register Sift (no client id was issued); run `sift login` again");
+        throw new AuthError(
+          "the sign-in did not register Sift (no client id was issued); run `sift login` again",
+        );
       }
     } else if (cb.clientId !== undefined && cb.clientId !== issuedId) {
       throw new AuthError("the sign-in callback named a different client id");
@@ -145,10 +154,14 @@ export async function login(opts: LoginOptions): Promise<LoginResult> {
 
     const clientId = issuedId ?? cb.clientId ?? "";
     if (issuedId === undefined) {
-      await withFileLock(lockPath, async () => {
-        const current = loadAuth(dir, store) ?? initial;
-        saveAuth(dir, { ...current, clientId }, store);
-      }, { signal: ctrl.signal});
+      await withFileLock(
+        lockPath,
+        async () => {
+          const current = loadAuth(dir, store) ?? initial;
+          saveAuth(dir, { ...current, clientId }, store);
+        },
+        { signal: ctrl.signal },
+      );
     }
     const reply = await client.postForm(
       client.endpoints.tokenUrl,
@@ -164,7 +177,8 @@ export async function login(opts: LoginOptions): Promise<LoginResult> {
     );
     const tokens = tokensFrom(reply.body, client.now(), undefined);
     if (reply.status !== 200 || tokens === undefined || typeof reply.body?.id_token !== "string") {
-      const code = typeof reply.body?.error === "string" ? reply.body.error : `HTTP ${reply.status}`;
+      const code =
+        typeof reply.body?.error === "string" ? reply.body.error : `HTTP ${reply.status}`;
       throw new AuthError(
         code === "invalid_grant"
           ? "the sign-in code was rejected; run `sift login` again"
@@ -177,21 +191,23 @@ export async function login(opts: LoginOptions): Promise<LoginResult> {
       ctrl.signal,
     );
 
-    await withFileLock(lockPath, async () => {
-      const current = loadAuth(dir, store) ?? initial;
-      saveAuth(dir, { ...current, clientId, account, tokens }, store);
-    }, { signal: ctrl.signal });
+    await withFileLock(
+      lockPath,
+      async () => {
+        const current = loadAuth(dir, store) ?? initial;
+        saveAuth(dir, { ...current, clientId, account, tokens }, store);
+      },
+      { signal: ctrl.signal },
+    );
     return {
       ...(account.email !== undefined ? { email: account.email } : {}),
       planUsage: hasPlanScope(tokens.scope),
     };
-
   } finally {
     clearTimeout(timer);
     opts.signal?.removeEventListener("abort", onAbort);
     server.stop(true);
   }
-
 }
 
 export async function logout(opts: LogoutOptions): Promise<LogoutResult> {
@@ -260,10 +276,10 @@ function sameSecret(a: string, b: string): boolean {
 
 function serve(port: number, fetch: (req: Request) => Response): ReturnType<typeof Bun.serve> {
   try {
-    return Bun.serve({ hostname: "127.0.0.1" , port, fetch });
+    return Bun.serve({ hostname: "127.0.0.1", port, fetch });
   } catch (err) {
     if (port === 0 || (err as NodeJS.ErrnoException)?.code !== "EADDRINUSE") throw err;
-      return Bun.serve({ hostname: "127.0.0.1" , port: 0 , fetch });
+    return Bun.serve({ hostname: "127.0.0.1", port: 0, fetch });
   }
 }
 

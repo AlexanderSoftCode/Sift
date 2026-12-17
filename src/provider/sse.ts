@@ -67,7 +67,8 @@ export async function* readSSE(
     const last = endLine();
     if (last !== undefined) yield last;
   } finally {
-    await reader.cancel().catch(() => {});
+    // Cleanup must preserve the original stream error.
+    await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
 }
