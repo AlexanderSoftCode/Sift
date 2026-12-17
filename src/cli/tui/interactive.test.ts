@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { realpathSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -612,11 +612,13 @@ test("thinking only affects display and clear leaves earlier output visible", as
 
 test("SIGTERM during streaming restores the terminal and removes listeners", async () => {
   const provider = new ScriptedProvider([{ chunks: ["working"], hang: true }]);
+  const stream = spyOn(provider, "stream");
   const s = startSession({ cols: 100, rows: 20, provider });
   await s.send("start");
   await waitFor(s.screen, (rows) => rows.some((row) => row.includes("working")));
   s.signals.emit("SIGTERM");
   expect(await s.done).toBe(143);
+  expect(stream.mock.calls[0]?.[1].aborted).toBe(true);
   expect(s.signals.eventNames()).toEqual([]);
   expect(s.resizeListeners.size).toBe(0);
   expect(s.stdin.listenerCount).toBe(0);
@@ -641,4 +643,23 @@ test("streamed progress and provider errors are scrubbed before rendering", asyn
   expect(s.raw.join("")).not.toContain(secret);
   expect(s.raw.join("")).not.toContain("\x1b[5J");
   await s.exit();
+});
+
+test("each turn stops its spinner before the next prompt or exit", async () => {
+  const provider = new ScriptedProvider([{ reply: text("one") }, { reply: text("two") }]);
+  const s = startSession({ cols: 100, rows: 20, provider });
+  const start = spyOn(globalThis, "setInterval");
+  const stop = spyOn(globalThis, "clearInterval");
+  try {
+    await s.ask("first");
+    await s.ask("second");
+    await s.exit();
+    expect(start.mock.results).toHaveLength(2);
+    for (const timer of start.mock.results) {
+      expect(stop).toHaveBeenCalledWith(timer.value);
+    }
+  } finally {
+    start.mockRestore();
+    stop.mockRestore();
+  }
 });

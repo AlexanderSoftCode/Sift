@@ -12,14 +12,13 @@ import { ScriptedProvider, text } from "../provider/scripted";
 import { resolveRipgrep } from "../tools/ripgrep";
 import { HELP, parseCliArgs, UsageError } from "./args";
 import { parseConfig } from "./config";
-import type { CancelSignal } from "./exit";
+import type { CancelSignal, SignalSource } from "./exit";
 import {
   CHATGPT_BASE_URL,
   type CliOptions,
   PLAN_NOTICE,
   type ProviderSettings,
   runCli,
-  type SignalSource,
 } from "./run";
 import { MemoryStream } from "./test_streams";
 import type { InteractiveOptions } from "./tui/interactive";

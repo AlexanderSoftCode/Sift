@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { MAX_TURNS } from "../agent/loop";
 import { calls, ScriptedProvider, text, toolCall } from "../provider/scripted";
 import type { Message } from "../provider/types";
 import { readFileTool } from "../tools/read_file";
@@ -138,6 +139,8 @@ test("a cancelled turn retains partial text and releases the session for retries
   await streamed.promise;
   expect(session.busy).toBe(true);
   await expect(session.submit("overlap")).rejects.toThrow("busy");
+  expect(() => session.setModel("b")).toThrow("busy");
+  expect(() => session.clear()).toThrow("busy");
   session.cancel();
   expect((await pending).kind).toBe("cancelled");
   expect(session.busy).toBe(false);
@@ -153,4 +156,34 @@ test("a cancelled turn retains partial text and releases the session for retries
     { role: "user", content: "next" },
     { role: "user", content: "retry" },
   ]);
+});
+
+test("a failed model switch keeps the previous name and provider together", async () => {
+  const provider = new ScriptedProvider([{ reply: text("ok") }]);
+  const session = start((model) => {
+    if (model === "b") throw new Error("unavailable");
+    return provider;
+  });
+  expect(() => session.setModel("b")).toThrow("unavailable");
+  expect(session.model).toBe("a");
+  expect((await session.submit("start")).kind).toBe("done");
+  expect(provider.requests).toHaveLength(1);
+});
+
+test("a throwing event handler releases the session and leaves the first prompt uncommitted", async () => {
+  const provider = new ScriptedProvider([{ reply: text("ok") }]);
+  const session = start(() => provider);
+  await expect(
+    session.submit("first", () => {
+      throw new Error("render failed");
+    }),
+  ).rejects.toThrow("render failed");
+  expect(session.busy).toBe(false);
+  expect((await session.submit("retry")).kind).toBe("done");
+  expect(provider.requests[0]?.messages).toEqual(firstMessages("retry"));
+});
+
+test("the turn limit shown to the user matches the agent loop", () => {
+  const session = start(() => new ScriptedProvider([]));
+  expect(session.maxTurns).toBe(MAX_TURNS);
 });

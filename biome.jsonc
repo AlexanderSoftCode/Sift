@@ -214,7 +214,8 @@
 
     // ── Architectural boundary: src/cli/tui ────────────────────────────────
     // TUI rendering and widgets must not couple to the agent loop, auth, exec,
-    // or concrete providers. They render from AgentEvent and passive data types.
+    // or concrete providers. The interactive driver delegates turns to Session.
+    // Renderers consume agent events and passive data types.
     {
       "includes": [
         "src/cli/tui/**/*.ts",

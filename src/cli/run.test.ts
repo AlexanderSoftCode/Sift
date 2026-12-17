@@ -8,9 +8,9 @@ import { calls, type Script, ScriptedProvider, text, toolCall } from "../provide
 import type { Provider } from "../provider/types";
 import { RipgrepNotFoundError, resolveRipgrep } from "../tools/ripgrep";
 import { ONE_SHOT_NOTICE } from "./context";
-import type { CancelSignal } from "./exit";
+import type { CancelSignal, SignalSource } from "./exit";
 import { SYSTEM_PROMPT } from "./prompt";
-import { type CliOptions, type ProviderSettings, runCli, type SignalSource } from "./run";
+import { type CliOptions, type ProviderSettings, runCli } from "./run";
 import { MemoryStream } from "./test_streams";
 import type { InteractiveOptions } from "./tui/interactive";
 

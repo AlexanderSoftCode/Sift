@@ -27,8 +27,6 @@ import { SYSTEM_PROMPT } from "./prompt";
 import { Session } from "./session";
 import type { InteractiveInput, InteractiveOptions } from "./tui/interactive";
 
-export type { SignalSource } from "./exit";
-
 export const CHATGPT_BASE_URL = "https://api.openai.com/v1";
 export const PLAN_NOTICE = `using your ChatGPT plan; usage limits apply, manage them at ${MANAGE_USAGE_URL}`;
 
