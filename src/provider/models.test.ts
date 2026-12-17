@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import catalog from "./catalog.json";
 import { compatibleEffort, effortLevels } from "./effort";
 import { listModels } from "./models";
 import { OpenAICompatProvider } from "./openai";
@@ -89,18 +90,29 @@ test("cancel while credentials are pending skips fetch", async () => {
   await expect(result).rejects.toMatchObject({ kind: "cancelled" });
   expect(fetched).toBe(false);
 });
-test("reported efforts override documented defaults and switching never clamps", () => {
+test("only exact host and model matches use bundled fallback levels", () => {
+  for (const [host, models] of Object.entries(catalog)) {
+    for (const [id, levels] of Object.entries(models)) {
+      expect(effortLevels({ id }, `https://${host}/v1`)).toEqual(levels);
+      expect(effortLevels({ id }, baseUrl)).toBeUndefined();
+      expect(effortLevels({ id, efforts: ["custom"] }, `https://${host}/v1`)).toEqual(["custom"]);
+    }
+  }
+  const openai = "https://api.openai.com/v1";
+  expect(effortLevels({ id: "unknown" }, openai)).toBeUndefined();
+  expect(effortLevels({ id: "constructor" }, openai)).toBeUndefined();
+});
+
+test("reported efforts take precedence and switching never clamps", () => {
   const model = { id: "gpt-6.3-astra" };
   const openai = "https://api.openai.com/v1";
-  expect(effortLevels(model, openai)).toEqual(["low", "medium", "high", "xhigh", "max"]);
-  expect(effortLevels(model, baseUrl)).toBeUndefined();
   const levels = effortLevels({ ...model, efforts: ["low", "high"] }, openai);
   expect(compatibleEffort("high", levels)).toBe("high");
   expect(compatibleEffort("max", levels)).toBeUndefined();
   expect(compatibleEffort("high", undefined)).toBeUndefined();
   expect(
     effortLevels({ id: "deepseek-flash", efforts: ["low", "max"] }, "https://api.deepseek.com/v1"),
-  ).toEqual(["none", "low", "max"]);
+  ).toEqual(["low", "max"]);
 });
 
 test("unset effort preserves exact wire bodies and explicit effort leaves the input prefix intact", async () => {
