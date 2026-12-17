@@ -1122,3 +1122,49 @@ test("only the originating endpoint and model receive chat reasoning", async () 
   expect(a.calls[1]?.body.messages).toEqual([{ ...portable, reasoning_content }, portable]);
   expect(origin).toBe(ORIGIN);
 });
+
+describe("DeepSeek reasoning fallback", () => {
+  const tool: ToolDefinition = {
+    type: "function",
+    function: { name: "ping", description: "ping", parameters: { type: "object" } },
+  };
+  const baseUrl = "https://api.deepseek.com/v1";
+  const partial: Message = { role: "assistant", content: "partial" };
+  const prompt: Message = { role: "user", content: "continue" };
+  test.each([
+    [baseUrl, true, true],
+    [baseUrl, false, false],
+    ["https://api.deepseek.com.example.org/v1", true, false],
+  ] as const)("interrupted reply at %s with tools enabled %j", async (url, enabled, fill) => {
+    const { provider, calls } = setup([sse([STOP, DONE])], { baseUrl: url });
+    await run(provider, { messages: [partial, prompt], tools: enabled ? [tool] : [] });
+    expect(calls[0]?.body.messages).toEqual([
+      fill ? { ...partial, reasoning_content: "" } : partial,
+      prompt,
+    ]);
+  });
+  test("fills missing or foreign reasoning after filtering and keeps local reasoning verbatim", async () => {
+    const { provider, calls } = setup([sse([STOP, DONE])], { baseUrl, origin: "local" });
+    const call: Message = {
+      role: "assistant",
+      content: null,
+      tool_calls: [{ id: "c1", type: "function", function: { name: "ping", arguments: "{}" } }],
+    };
+    const result: Message = { role: "tool", tool_call_id: "c1", content: "ok" };
+    await run(provider, {
+      messages: [
+        { ...partial, origin: "local", reasoning_content: " keep " },
+        prompt,
+        { ...call, origin: "other", reasoning_content: "private" },
+        result,
+      ],
+      tools: [tool],
+    });
+    expect(calls[0]?.body.messages).toEqual([
+      { ...partial, reasoning_content: " keep " },
+      prompt,
+      { ...call, reasoning_content: "" },
+      result,
+    ]);
+  });
+});
