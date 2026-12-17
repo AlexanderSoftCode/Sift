@@ -87,6 +87,7 @@ export class ResponsesProvider implements Provider {
       store: false,
       include: ["reasoning.encrypted_content"],
       stream: true,
+      ...(this.opts.effort !== undefined ? { reasoning: { effort: this.opts.effort } } : {}),
     });
 
     yield* streamSSE(

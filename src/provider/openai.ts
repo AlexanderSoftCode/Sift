@@ -32,6 +32,7 @@ export interface OpenAICompatOptions extends TransportOptions {
   readonly baseUrl: string;
   readonly model: string;
   readonly origin?: string;
+  readonly effort?: string;
 }
 
 export function replayOrigin(opts: OpenAICompatOptions, url: string): string {
@@ -151,6 +152,7 @@ export class OpenAICompatProvider implements Provider {
       ...(req.tools.length > 0 ? { tools: req.tools } : {}),
       stream: true,
       stream_options: { include_usage: true },
+      ...(this.opts.effort !== undefined ? { reasoning_effort: this.opts.effort } : {}),
     });
     yield* streamSSE(
       this.transport,
@@ -181,7 +183,7 @@ function createChatCompletionsParser(): SSEParser {
   };
 }
 
-async function getApiKey(
+export async function getApiKey(
   transport: Required<TransportOptions>,
   signal: AbortSignal,
   force: boolean,
