@@ -79,7 +79,9 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
     workspaceLabel,
     workspaceAbs: session.workspaceRoot,
     ...(branch ? { branch } : {}),
-    model: session.model,
+    model: clean(
+      `${session.selection.provider}/${session.model}${session.selection.effort ? ` · effort ${session.selection.effort}` : ""}`,
+    ),
     showThinking,
     usage: session.usage,
     ...(busy ? { hint: "esc or ctrl+c to interrupt" } : {}),
