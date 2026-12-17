@@ -40,8 +40,8 @@ async function rejection(input: string): Promise<WorkspaceError> {
     await ws.resolve(input);
   } catch (err) {
     // A raw ENOENT/ELOOP leaking out would fail here, not just a wrong message
-    expect(err).toBeInstanceOf(WorkspaceError);
-    return err as WorkspaceError;
+    if (!(err instanceof WorkspaceError)) throw err;
+    return err;
   }
   throw new Error(`expected resolve(${JSON.stringify(input)}) to reject`);
 }

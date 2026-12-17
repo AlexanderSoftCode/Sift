@@ -23,8 +23,9 @@ export class Output {
     private readonly stdout: OutputStream,
     private readonly stderr: OutputStream,
   ) {
-    stdout.on("error", () => {});
-    stderr.on("error", () => {});
+    // reply handles write errors via its callback. Progress output is best effort.
+    stdout.on("error", () => undefined);
+    stderr.on("error", () => undefined);
   }
 
   redact(secret: string): void {
@@ -41,7 +42,9 @@ export class Output {
   info(line: string): void {
     try {
       this.stderr.write(`${this.scrub(line)}\n`);
-    } catch {}
+    } catch {
+      // A closed progress stream must not interrupt the final reply.
+    }
   }
 
   /** Resolves to the write error, or undefined when written or when the reader closed the pipe */
@@ -70,6 +73,13 @@ export class Renderer {
 
   readonly emit = (event: AgentEvent): void => {
     switch (event.type) {
+      case "agent_start":
+      case "agent_end":
+      case "turn_start":
+      case "turn_end":
+      case "text_delta":
+      case "reasoning_delta":
+        return;
       case "message_end": {
         const content = event.message.content ?? "";
         if (event.message.tool_calls?.length) {

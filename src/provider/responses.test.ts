@@ -214,8 +214,8 @@ async function run(
     for await (const e of provider.stream(req, new AbortController().signal)) events.push(e);
     return { events };
   } catch (err) {
-    expect(err).toBeInstanceOf(APIError);
-    return { events, error: err as APIError };
+    if (!(err instanceof APIError)) throw err;
+    return { events, error: err };
   }
 }
 
@@ -906,7 +906,7 @@ describe("plan errors over HTTP", () => {
     for (const r of replies) {
       const { provider } = setup(r);
       const { error: err } = await run(provider);
-      expect(err).toBeDefined();
+      expect(err).toBeInstanceOf(APIError);
       expect([err?.message, String(err?.cause), JSON.stringify(err)].join(" ")).not.toContain(
         TOKEN,
       );

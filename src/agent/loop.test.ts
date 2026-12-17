@@ -237,7 +237,7 @@ function expectOneResultPerCall(messages: readonly Message[]): void {
     const following = messages.slice(i + 1, i + 1 + ids.length);
     expect(following.map((f) => (f.role === "tool" ? f.tool_call_id : `<${f.role}>`))).toEqual(ids);
     const next = messages[i + 1 + ids.length];
-    if (next) expect(next.role).not.toBe("tool");
+    expect(next?.role).not.toBe("tool");
   }
 }
 

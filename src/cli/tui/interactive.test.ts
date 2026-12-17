@@ -318,13 +318,11 @@ describe("runInteractive (regression specs)", () => {
     await s.ask("go");
     const frames = await Promise.all(s.frames);
 
-    let filled = false;
-    for (const frame of frames) {
-      const visible = frame.slice(-12);
-      if (frame.length > 12) filled = true;
-      if (filled) expect(visible.at(-1)).toEndWith(`${MODEL} · thinking`);
+    const firstFull = frames.findIndex((frame) => frame.length > 12);
+    expect(firstFull).toBeGreaterThanOrEqual(0);
+    for (const frame of frames.slice(firstFull)) {
+      expect(frame.at(-1)).toEndWith(`${MODEL} · thinking`);
     }
-    expect(filled).toBe(true);
 
     const all = await allLines(s.screen);
     const lastOfFirst = all.findLastIndex((l) => l.includes("w0030"));

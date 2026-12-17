@@ -64,7 +64,10 @@ describe("discovery", () => {
     fake.discovery = { ...fake.discovery, issuer: "https://evil.example" };
     await expect(client.discover()).rejects.toThrow();
     fake.discovery = { ...fake.discovery, issuer: fake.issuer };
-    await expect(client.discover()).resolves.toBeDefined();
+    await expect(client.discover()).resolves.toEqual({
+      revocationEndpoint: `${fake.issuer}/revoke`,
+      jwksUri: `${fake.issuer}/jwks`,
+    });
   });
 
   test("an https issuer refuses plain-http endpoints", async () => {

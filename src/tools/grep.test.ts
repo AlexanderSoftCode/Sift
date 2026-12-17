@@ -88,8 +88,8 @@ describe("executeGrep", () => {
     try {
       await grep(args, rgPath);
     } catch (err) {
-      expect(err).toBeInstanceOf(Error);
-      return err as Error;
+      if (!(err instanceof Error)) throw err;
+      return err;
     }
     throw new Error(`expected grep(${JSON.stringify(args)}) to reject`);
   }

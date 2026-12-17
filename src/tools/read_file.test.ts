@@ -71,8 +71,8 @@ describe("executeReadFile", () => {
     try {
       await executeReadFile(ctx, args);
     } catch (err) {
-      expect(err).toBeInstanceOf(Error);
-      return err as Error;
+      if (!(err instanceof Error)) throw err;
+      return err;
     }
     throw new Error(`expected read_file(${JSON.stringify(args)}) to reject`);
   }

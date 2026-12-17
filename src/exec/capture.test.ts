@@ -129,14 +129,14 @@ describe("capture streams", () => {
     const b = controlled();
     const c = capture([a.stream, b.stream], opts);
     let settled = false;
-    c.done.then(() => {
+    const observed = c.done.then(() => {
       settled = true;
     });
     a.close();
     await Bun.sleep(5);
     expect(settled).toBe(false);
     b.close();
-    await c.done;
+    await observed;
     expect(settled).toBe(true);
   });
 

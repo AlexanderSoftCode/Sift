@@ -167,7 +167,9 @@ export class AuthClient {
     try {
       const parsed: unknown = JSON.parse(res.text);
       if (isRecord(parsed)) body = parsed;
-    } catch {}
+    } catch {
+      // Non-JSON responses still carry a useful HTTP status.
+    }
 
     return { ok: res.ok, status: res.status, body };
   }

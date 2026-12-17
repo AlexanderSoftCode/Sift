@@ -168,8 +168,8 @@ describe("executeEditFile", () => {
     try {
       await edit(rel, oldString, newString);
     } catch (err) {
-      expect(err).toBeInstanceOf(Error);
-      return err as Error;
+      if (!(err instanceof Error)) throw err;
+      return err;
     }
     throw new Error(`expected edit_file(${rel}) to reject`);
   }
