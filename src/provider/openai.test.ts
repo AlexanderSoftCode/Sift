@@ -19,6 +19,7 @@ import type { Message, ModelRequest, ProviderEvent, ToolDefinition } from "./typ
 
 const KEY = "sk-test-SECRET-1234567890";
 const NOW = Date.parse("2026-12-02T12:00:00Z");
+const ORIGIN = "https://api.test/v1/chat/completions#test-model";
 const enc = new TextEncoder();
 
 type Part = string | { wait: number } | "STALL" | "DROP";
@@ -263,7 +264,10 @@ describe("request", () => {
       { role: "tool", tool_call_id: "c1", content: "a.ts" },
     ];
     const { provider, calls } = setup([sse([STOP, DONE])]);
-    await run(provider, { messages: history, tools: [] });
+    await run(provider, {
+      messages: history.map((m) => (m.role === "assistant" ? { ...m, origin: ORIGIN } : m)),
+      tools: [],
+    });
     expect(calls[0]?.body.messages).toEqual(history);
   });
 });
@@ -277,7 +281,7 @@ describe("fixture replay", () => {
     expect(texts(events)).toEqual(["The repo", " has 3 files."]);
     expect(final(events)).toEqual({
       type: "done",
-      message: { role: "assistant", content: "The repo has 3 files." },
+      message: { origin: ORIGIN, role: "assistant", content: "The repo has 3 files." },
       finishReason: "stop",
       usage: { inputTokens: 1200, outputTokens: 6, cacheReadTokens: 1024 },
     });
@@ -290,6 +294,7 @@ describe("fixture replay", () => {
     const done = final(events);
     expect(done.finishReason).toBe("tool_calls");
     expect(done.message).toEqual({
+      origin: ORIGIN,
       role: "assistant",
       content: null,
       tool_calls: [
@@ -318,6 +323,7 @@ describe("fixture replay", () => {
     expect(reasoning).toBe("I should list the files first.");
     const done = final(events);
     expect(done.message).toEqual({
+      origin: ORIGIN,
       role: "assistant",
       content: null,
       reasoning_content: "I should list the files first.",
@@ -605,7 +611,7 @@ describe("retry window", () => {
     const { provider, calls } = setup([sse([thinking, "DROP"]), sse([textChunk("ok", "stop")])]);
     const { events } = await run(provider);
     expect(texts(events)).toEqual(["ok"]);
-    expect(final(events).message).toEqual({ role: "assistant", content: "ok" });
+    expect(final(events).message).toEqual({ origin: ORIGIN, role: "assistant", content: "ok" });
     expect(calls).toHaveLength(2);
   });
 
@@ -1097,4 +1103,22 @@ describe("with the agent loop", () => {
     ]);
     expect(calls[1]?.body.tools).toHaveLength(2);
   });
+});
+
+test("only the originating endpoint and model receive chat reasoning", async () => {
+  const a = setup([sse([await fixture("deepseek-reasoning-tool-call")]), sse([STOP, DONE])]);
+  const message = final((await run(a.provider)).events).message;
+  const { origin, reasoning_content, ...portable } = message;
+  for (const options of [
+    { model: "other" },
+    { baseUrl: "https://other.test/v1" },
+    { origin: "other-account" },
+  ]) {
+    const b = setup([sse([STOP, DONE])], options);
+    await run(b.provider, { messages: [message], tools: [] });
+    expect(b.calls[0]?.body.messages).toEqual([portable]);
+  }
+  await run(a.provider, { messages: [message, { ...portable, reasoning_content }], tools: [] });
+  expect(a.calls[1]?.body.messages).toEqual([{ ...portable, reasoning_content }, portable]);
+  expect(origin).toBe(ORIGIN);
 });
