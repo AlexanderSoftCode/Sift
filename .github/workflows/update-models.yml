@@ -1,0 +1,56 @@
+name: Update model catalog
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency: update-model-catalog
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun scripts/update-models.ts
+      - id: diff
+        run: |
+          if ! git diff --quiet -- src/provider/catalog.json; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.diff.outputs.changed == 'true'
+        run: |
+          bun test scripts/update-models.test.ts src/provider/models.test.ts
+          bunx tsc --noEmit
+          bun run format:check
+      - if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          branch=automation/model-catalog
+          title="Update model effort catalog"
+          gh auth setup-git
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          pr=$(gh pr list --head "$branch" --base main --json number --jq '.[].number')
+          previous=$(git ls-remote --heads origin "refs/heads/$branch" | cut -f1)
+          if [[ -n "$previous" && -n "$pr" ]]; then
+            git fetch --depth=1 origin "$branch"
+            if git diff --quiet FETCH_HEAD -- src/provider/catalog.json; then exit 0; fi
+          fi
+          git commit -m "$title" -- src/provider/catalog.json
+          git push --force-with-lease="refs/heads/$branch:$previous" origin "HEAD:refs/heads/$branch"
+          if [[ -z "$pr" ]]; then
+            gh pr create --base main --head "$branch" --title "$title" --body 'Refresh the bundled fallback effort levels from models.dev. Provider-reported levels still take precedence.'
+          fi
