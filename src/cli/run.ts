@@ -21,15 +21,13 @@ import { Workspace } from "../tools/workspace";
 import { type CommonOptions, HELP, parseCliArgs, UsageError } from "./args";
 import { type ApiKeyConfig, ConfigError, defaultConfigPath, loadConfig } from "./config";
 import { buildContextMessage, loadContextFile, localDate } from "./context";
-import { type CancelSignal, EXIT, exitCodeFor, SIGNAL_NUMBERS } from "./exit";
+import { type CancelSignal, EXIT, exitCodeFor, SIGNAL_NUMBERS, type SignalSource } from "./exit";
 import { Output, type OutputStream, Renderer } from "./output";
 import { SYSTEM_PROMPT } from "./prompt";
+import { Session } from "./session";
 import type { InteractiveInput, InteractiveOptions } from "./tui/interactive";
 
-export interface SignalSource {
-  on(signal: CancelSignal, listener: () => void): unknown;
-  off(signal: CancelSignal, listener: () => void): unknown;
-}
+export type { SignalSource } from "./exit";
 
 export const CHATGPT_BASE_URL = "https://api.openai.com/v1";
 export const PLAN_NOTICE = `using your ChatGPT plan; usage limits apply, manage them at ${MANAGE_USAGE_URL}`;
@@ -105,13 +103,14 @@ export async function runCli(opts: CliOptions): Promise<number> {
       off?: (event: string, fn: () => void) => unknown;
     };
     return await launch({
-      workspace: common.ws,
-      reads: new ReadTracker(),
-      registry: common.registry,
-      createProvider: common.createProvider,
-      initialModel: common.initialModel,
-      ...(common.contextFile ? { contextFile: common.contextFile } : {}),
-      date: common.date,
+      session: new Session({
+        workspace: common.ws,
+        registry: common.registry,
+        createProvider: common.createProvider,
+        initialModel: common.initialModel,
+        ...(common.contextFile ? { contextFile: common.contextFile } : {}),
+        date: common.date,
+      }),
       out,
       stdout: opts.stdout,
       stdin: opts.stdin ?? process.stdin,

@@ -1,16 +1,9 @@
 import os from "node:os";
 import path from "node:path";
 import type { AgentEvent, RunEnd } from "../../agent/events";
-import { MAX_TURNS, runAgent } from "../../agent/loop";
-import type { Message, Provider, Usage } from "../../provider/types";
-import type { ReadTracker } from "../../tools/read_tracker";
-import type { ToolRegistry } from "../../tools/registry";
-import type { Workspace } from "../../tools/workspace";
-import { buildContextMessage, type ContextFile } from "../context";
-import { type CancelSignal, EXIT, SIGNAL_NUMBERS } from "../exit";
+import { type CancelSignal, EXIT, SIGNAL_NUMBERS, type SignalSource } from "../exit";
 import { keyArg, type Output } from "../output";
-import { SYSTEM_PROMPT } from "../prompt";
-import type { SignalSource } from "../run";
+import type { Session } from "../session";
 import {
   createEditorState,
   createPasteState,
@@ -36,8 +29,6 @@ const FRAME_MS = 33;
 const RESIZE_DEBOUNCE_MS = 40;
 const BRACKETED_PASTE_ON = "\x1b[?2004h";
 const BRACKETED_PASTE_OFF = "\x1b[?2004l";
-const ZERO_USAGE: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
-
 export interface InteractiveInput {
   readonly isTTY?: boolean;
   setRawMode?(mode: boolean): unknown;
@@ -49,13 +40,7 @@ export interface InteractiveInput {
 }
 
 export interface InteractiveOptions {
-  readonly workspace: Workspace;
-  readonly reads: ReadTracker;
-  readonly registry: ToolRegistry;
-  readonly createProvider: (model: string) => Provider;
-  readonly initialModel: string;
-  readonly contextFile?: ContextFile;
-  readonly date: string;
+  readonly session: Session;
   readonly out: Output;
   readonly stdout: TerminalOutput;
   readonly stdin: InteractiveInput;
@@ -65,23 +50,19 @@ export interface InteractiveOptions {
 }
 
 interface Busy {
-  readonly controller: AbortController;
   readonly startedAt: number;
   status: string;
 }
 
 export async function runInteractive(opts: InteractiveOptions): Promise<number> {
+  const { session } = opts;
   const screen = new MainScreen(opts.stdout);
-  const transcript = new Transcript(opts.workspace.root);
-  const branch = await detectGitBranch(opts.workspace.root);
-  const workspaceLabel = formatWorkspacePath(opts.workspace.root);
+  const transcript = new Transcript(session.workspaceRoot);
+  const branch = await detectGitBranch(session.workspaceRoot);
+  const workspaceLabel = formatWorkspacePath(session.workspaceRoot);
   const clean = (text: string) => sanitizeText(opts.out.scrub(text));
 
-  let model = opts.initialModel;
-  let provider = opts.createProvider(model);
   let showThinking = true;
-  let messages: Message[] = [];
-  let usage: Usage = ZERO_USAGE;
   let editor: EditorState = createEditorState();
   const paste = createPasteState();
   let busy: Busy | undefined;
@@ -93,11 +74,11 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
 
   const footerMeta = (): FooterMeta => ({
     workspaceLabel,
-    workspaceAbs: opts.workspace.root,
+    workspaceAbs: session.workspaceRoot,
     ...(branch ? { branch } : {}),
-    model,
+    model: session.model,
     showThinking,
-    usage,
+    usage: session.usage,
     ...(busy ? { hint: "esc or ctrl+c to interrupt" } : {}),
   });
 
@@ -130,17 +111,17 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
   const finish = (code: number) => {
     if (exited) return;
     exited = true;
-    busy?.controller.abort();
+    session.cancel();
     exitResolve?.(code);
   };
 
   transcript.push({
     kind: "banner",
-    model,
+    model: session.model,
     workspaceLabel,
-    workspaceAbs: opts.workspace.root,
+    workspaceAbs: session.workspaceRoot,
     ...(branch ? { branch } : {}),
-    ...(opts.contextFile ? { contextFile: opts.contextFile } : {}),
+    ...(session.contextFile ? { contextFile: session.contextFile } : {}),
   });
   for (const warning of opts.warnings ?? [])
     transcript.push({ kind: "warning", text: clean(warning) });
@@ -166,30 +147,9 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
   });
 
   const handleTurn = async (prompt: string) => {
-    const controller = new AbortController();
-    const turn: Busy = { controller, startedAt: Date.now(), status: "Thinking…" };
+    const turn: Busy = { startedAt: Date.now(), status: "Thinking…" };
     busy = turn;
     transcript.push({ kind: "user", text: clean(prompt) });
-
-    const nextMessages: Message[] =
-      messages.length === 0
-        ? [
-            { role: "system", content: SYSTEM_PROMPT },
-            {
-              role: "user",
-              content: buildContextMessage(
-                opts.contextFile,
-                {
-                  os: `${process.platform} ${process.arch}`,
-                  workspace: opts.workspace.root,
-                  date: opts.date,
-                  mode: "interactive",
-                },
-                prompt,
-              ),
-            },
-          ]
-        : [...messages, { role: "user", content: prompt }];
 
     const firstItem = transcript.length;
     let reasoning: { index: number; text: string } | undefined;
@@ -265,7 +225,6 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
           return;
         }
         case "turn_end":
-          usage = addUsage(usage, event.usage);
           return;
       }
     };
@@ -277,16 +236,8 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
     flush();
 
     try {
-      const result = await runAgent({
-        provider,
-        registry: opts.registry,
-        ctx: { ws: opts.workspace, reads: opts.reads },
-        messages: nextMessages,
-        emit: onEvent,
-        signal: controller.signal,
-      });
-      messages = [...result.messages];
-      const end = describeTurnEnd(result, (s) => clean(s));
+      const result = await session.submit(prompt, onEvent);
+      const end = describeTurnEnd(result, clean, session.maxTurns);
       if (end) notice(end.tone, end.text);
       else if (transcript.length === firstItem) notice("info", "(done)");
     } catch (err) {
@@ -333,8 +284,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
         break;
       }
       case "clear":
-        messages = [];
-        opts.reads.clear();
+        session.clear();
         notice("ok", "Conversation cleared.");
         break;
       case "model":
@@ -342,14 +292,13 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
           transcript.push({
             kind: "block",
             lines: [
-              `${ansi.muted("Active model:")} ${ansi.accentBold(model)}`,
+              `${ansi.muted("Active model:")} ${ansi.accentBold(session.model)}`,
               `${ansi.muted("Switch with")} ${ansi.inlineCode("/model <name>")}`,
             ],
           });
         } else {
-          model = arg;
-          provider = opts.createProvider(model);
-          notice("ok", `Switched model to ${model}`);
+          session.setModel(arg);
+          notice("ok", `Switched model to ${session.model}`);
         }
         break;
       case "thinking":
@@ -357,6 +306,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
         notice("ok", `Reasoning display: ${showThinking ? "on" : "off"}`);
         break;
       case "usage": {
+        const { usage } = session;
         const pct =
           usage.inputTokens > 0
             ? Math.min(100, Math.round((usage.cacheReadTokens / usage.inputTokens) * 100))
@@ -373,16 +323,19 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
         break;
       }
       case "context": {
-        const ctx = opts.contextFile
-          ? fileLink(path.join(opts.workspace.root, opts.contextFile.name), opts.contextFile.name)
+        const ctx = session.contextFile
+          ? fileLink(
+              path.join(session.workspaceRoot, session.contextFile.name),
+              session.contextFile.name,
+            )
           : ansi.muted("none");
         transcript.push({
           kind: "block",
           lines: [
-            `${ansi.muted("Workspace:")} ${fileLink(opts.workspace.root, workspaceLabel)}`,
+            `${ansi.muted("Workspace:")} ${fileLink(session.workspaceRoot, workspaceLabel)}`,
             ...(branch ? [`${ansi.muted("Branch:")}    ${ansi.bright(branch)}`] : []),
             `${ansi.muted("Context:")}   ${ctx}`,
-            `${ansi.muted("Turns:")}     ${ansi.bright(String(messages.filter((m) => m.role === "user").length))}`,
+            `${ansi.muted("Turns:")}     ${ansi.bright(String(session.turnCount))}`,
           ],
         });
         break;
@@ -402,7 +355,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
     if (exited) return;
     if (busy) {
       if (key.kind === "ctrl_c" || key.kind === "escape") {
-        busy.controller.abort();
+        session.cancel();
         return;
       }
       if (key.kind === "enter" || key.kind === "ctrl_d" || key.kind === "ctrl_l") return;
@@ -458,6 +411,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
 function describeTurnEnd(
   end: RunEnd,
   clean: (s: string) => string,
+  maxTurns: number,
 ): { tone: Tone; text: string } | undefined {
   const message = (cause: unknown) => clean(cause instanceof Error ? cause.message : String(cause));
   switch (end.kind) {
@@ -466,7 +420,7 @@ function describeTurnEnd(
     case "cancelled":
       return { tone: "warn", text: "Interrupted." };
     case "turn_limit":
-      return { tone: "warn", text: `Stopped: turn limit reached (${MAX_TURNS} turns).` };
+      return { tone: "warn", text: `Stopped: turn limit reached (${maxTurns} turns).` };
     case "output_limit":
       return { tone: "warn", text: "Stopped: reply reached output token limit." };
     case "context_limit":
@@ -494,14 +448,6 @@ function formatWorkspacePath(absPath: string): string {
     return `~${absPath.slice(home.length)}`;
   }
   return absPath;
-}
-
-function addUsage(a: Usage, b: Usage): Usage {
-  return {
-    inputTokens: a.inputTokens + b.inputTokens,
-    outputTokens: a.outputTokens + b.outputTokens,
-    cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
-  };
 }
 
 async function detectGitBranch(startDir: string): Promise<string | undefined> {

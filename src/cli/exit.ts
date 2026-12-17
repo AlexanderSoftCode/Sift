@@ -12,6 +12,11 @@ export const EXIT = {
 export const SIGNAL_NUMBERS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const;
 export type CancelSignal = keyof typeof SIGNAL_NUMBERS;
 
+export interface SignalSource {
+  on(signal: CancelSignal, listener: () => void): unknown;
+  off(signal: CancelSignal, listener: () => void): unknown;
+}
+
 export function exitCodeFor(end: RunEnd, signal?: CancelSignal): number {
   if (signal) return 128 + SIGNAL_NUMBERS[signal];
   switch (end.kind) {

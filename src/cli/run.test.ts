@@ -418,8 +418,8 @@ describe("runCli: usage and config errors exit 2 before any request", () => {
       },
     });
     expect(r.code).toBe(0);
-    expect(launched?.initialModel).toBe("interactive-model");
-    expect(launched?.workspace.root).toBe(root);
+    expect(launched?.session.model).toBe("interactive-model");
+    expect(launched?.session.workspaceRoot).toBe(root);
   });
 
   test("--help prints to stdout and exits 0", async () => {

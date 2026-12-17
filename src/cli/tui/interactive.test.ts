@@ -7,12 +7,12 @@ import { LocalExecutor } from "../../exec/local";
 import { calls, NO_USAGE, ScriptedProvider, text, toolCall } from "../../provider/scripted";
 import type { AssistantMessage, ModelRequest, Provider, ProviderEvent } from "../../provider/types";
 import { createTools } from "../../tools/index";
-import { ReadTracker } from "../../tools/read_tracker";
 import { createRegistry, type ToolRegistry } from "../../tools/registry";
 import { resolveRipgrep } from "../../tools/ripgrep";
 import { Workspace } from "../../tools/workspace";
 import type { ContextFile } from "../context";
 import { Output } from "../output";
+import { Session } from "../session";
 import { MemoryStream } from "../test_streams";
 import { type InteractiveInput, runInteractive } from "./interactive";
 import { renderMarkdown } from "./markdown";
@@ -115,13 +115,14 @@ function startSession(opts: SessionOptions) {
     },
   };
   const done = runInteractive({
-    workspace: new Workspace(dir),
-    reads: new ReadTracker(),
-    registry: opts.registry ?? createRegistry([]),
-    createProvider: opts.createProvider ?? (() => opts.provider),
-    initialModel: MODEL,
-    ...(opts.contextFile ? { contextFile: opts.contextFile } : {}),
-    date: "2026-12-07",
+    session: new Session({
+      workspace: new Workspace(dir),
+      registry: opts.registry ?? createRegistry([]),
+      createProvider: opts.createProvider ?? (() => opts.provider),
+      initialModel: MODEL,
+      ...(opts.contextFile ? { contextFile: opts.contextFile } : {}),
+      date: "2026-12-07",
+    }),
     out: new Output(new MemoryStream(), new MemoryStream()),
     stdout,
     stdin,
