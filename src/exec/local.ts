@@ -137,7 +137,12 @@ export class LocalExecutor implements Executor {
 
 function commandEnv(opts: ExecOptions): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = { ...process.env, ...opts.env };
-  for (const name of opts.unsetEnv) delete env[name];
+  if (process.platform === "win32") {
+    const hidden = new Set(opts.unsetEnv.map((name) => name.toUpperCase()));
+    for (const name of Object.keys(env)) if (hidden.has(name.toUpperCase())) delete env[name];
+  } else {
+    for (const name of opts.unsetEnv) delete env[name];
+  }
   return env;
 }
 

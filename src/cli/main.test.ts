@@ -63,9 +63,11 @@ beforeEach(async () => {
   await writeFile(
     configFile,
     JSON.stringify({
-      baseUrl: `http://127.0.0.1:${server.port}/v1`,
+      provider: "example",
       model: "fake",
-      apiKeyEnv: "SIFT_E2E_KEY",
+      providers: {
+        example: { baseUrl: `http://127.0.0.1:${server.port}/v1`, apiKeyEnv: "SIFT_E2E_KEY" },
+      },
     }),
   );
 });
@@ -78,7 +80,7 @@ afterEach(async () => {
 function spawn(prompt: string) {
   return Bun.spawn(["bun", MAIN, "-p", prompt, "--config", configFile], {
     cwd: root,
-    env: { ...process.env, SIFT_E2E_KEY: "sk-e2e" },
+    env: { ...process.env, XDG_CONFIG_HOME: base, SIFT_E2E_KEY: "sk-e2e" },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",

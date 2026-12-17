@@ -33,8 +33,8 @@ function start(createProvider: (model: string) => ScriptedProvider) {
   return new Session({
     workspace: new Workspace(root),
     registry: createRegistry([readFileTool, writeFileTool]),
-    initialModel: "a",
-    createProvider,
+    initial: { provider: "test", model: "a" },
+    providers: { create: ({ model }) => createProvider(model), activate: async () => undefined },
     contextFile,
     date,
   });
@@ -186,4 +186,44 @@ test("a throwing event handler releases the session and leaves the first prompt 
 test("the turn limit shown to the user matches the agent loop", () => {
   const session = start(() => new ScriptedProvider([]));
   expect(session.maxTurns).toBe(MAX_TURNS);
+});
+
+test("selection is session-local and provider changes preserve every prior input and tool definition", async () => {
+  const a = new ScriptedProvider([{ reply: text("first") }, { reply: text("second") }]);
+  const b = new ScriptedProvider([{ reply: text("third") }]);
+  const options = {
+    workspace: new Workspace(root),
+    registry: createRegistry([readFileTool]),
+    date,
+    initial: { provider: "one", model: "m" },
+    providers: {
+      create: ({ provider }: { provider: string }) => (provider === "one" ? a : b),
+      activate: async (name: string) => {
+        if (name === "broken") throw new Error("unavailable");
+        return "activated";
+      },
+    },
+  };
+  const session = new Session(options);
+  const other = new Session(options);
+  await session.submit("hello");
+  await session.select({ ...options.initial, effort: "high" });
+  await session.submit("again");
+  await expect(session.select({ provider: "broken", model: "m" })).rejects.toThrow("unavailable");
+  expect(session.selection.effort).toBe("high");
+  expect(await session.select({ provider: "two", model: "n" })).toBe("activated");
+  await session.submit("last");
+  expect(other.selection).toEqual({ provider: "one", model: "m" });
+  expect(a.requests[1]?.messages.slice(0, 2)).toEqual(a.requests[0]?.messages.slice());
+  expect(b.requests[0]?.messages.slice(0, 4)).toEqual(a.requests[1]?.messages.slice());
+  expect(b.requests[0]?.tools).toEqual(a.requests[0]?.tools);
+});
+
+test("direct model selection preserves same-model effort and reports a reset on an unknown model", async () => {
+  const session = start(() => new ScriptedProvider([]));
+  await session.select({ ...session.selection, effort: "high" });
+  session.setModel("a");
+  expect(session.selection.effort).toBe("high");
+  expect(session.setModel("b")).toBe("high");
+  expect(session.selection.effort).toBeUndefined();
 });

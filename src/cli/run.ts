@@ -1,17 +1,10 @@
-import { realpathSync } from "node:fs";
-import path from "node:path";
 import type { RunEnd, RunResult } from "../agent/events";
 import { MAX_TURNS, runAgent } from "../agent/loop";
 import { AuthClient } from "../auth/client";
 import { AuthError } from "../auth/errors";
 import { login, logout } from "../auth/oauth";
-import { ChatGPTSession, claimPlanNotice } from "../auth/session";
 import { defaultAuthDir } from "../auth/store";
 import { LocalExecutor } from "../exec/local";
-import { APIError } from "../provider/errors";
-import { OpenAICompatProvider } from "../provider/openai";
-import { ResponsesProvider } from "../provider/responses";
-import { MANAGE_USAGE_URL } from "../provider/retry";
 import type { Provider } from "../provider/types";
 import { createTools } from "../tools/index";
 import { ReadTracker } from "../tools/read_tracker";
@@ -19,24 +12,16 @@ import { createRegistry } from "../tools/registry";
 import { RipgrepNotFoundError, resolveRipgrep } from "../tools/ripgrep";
 import { Workspace } from "../tools/workspace";
 import { type CommonOptions, HELP, parseCliArgs, UsageError } from "./args";
-import { type ApiKeyConfig, ConfigError, defaultConfigPath, loadConfig } from "./config";
+import { ConfigError, defaultConfigPath, loadConfig } from "./config";
 import { buildContextMessage, loadContextFile, localDate } from "./context";
 import { type CancelSignal, EXIT, exitCodeFor, SIGNAL_NUMBERS, type SignalSource } from "./exit";
 import { Output, type OutputStream, Renderer } from "./output";
 import { SYSTEM_PROMPT } from "./prompt";
+import { ProviderSet, type ProviderSettings } from "./providers";
 import { Session } from "./session";
 import type { InteractiveInput, InteractiveOptions } from "./tui/interactive";
 
-export const CHATGPT_BASE_URL = "https://api.openai.com/v1";
-export const PLAN_NOTICE = `using your ChatGPT plan; usage limits apply, manage them at ${MANAGE_USAGE_URL}`;
-
-export type ProviderSettings =
-  | { readonly baseUrl: string; readonly model: string; readonly apiKey: string }
-  | {
-      readonly provider: "chatgpt";
-      readonly model: string;
-      readonly getApiKey: ChatGPTSession["getAccessToken"];
-    };
+export { CHATGPT_BASE_URL, PLAN_NOTICE, type ProviderSettings } from "./providers";
 
 export interface AuthHooks {
   readonly client?: AuthClient;
@@ -104,8 +89,8 @@ export async function runCli(opts: CliOptions): Promise<number> {
       session: new Session({
         workspace: common.ws,
         registry: common.registry,
-        createProvider: common.createProvider,
-        initialModel: common.initialModel,
+        providers: common.providers,
+        initial: common.initial,
         ...(common.contextFile ? { contextFile: common.contextFile } : {}),
         date: common.date,
       }),
@@ -158,7 +143,7 @@ export async function runCli(opts: CliOptions): Promise<number> {
     let result: RunResult;
     try {
       result = await runAgent({
-        provider: common.createProvider(common.initialModel),
+        provider: common.providers.create(common.initial),
         registry: common.registry,
         ctx: { ws: common.ws, reads: new ReadTracker() },
         messages: [
@@ -209,19 +194,27 @@ async function prepareCommon(
   logWarnings: boolean,
 ) {
   const { config, warnings: configWarnings } = await loadConfig(configPath);
+  const ws = new Workspace(opts.cwd);
+  const providers = new ProviderSet(config, {
+    configPath,
+    env: opts.env,
+    root: ws.root,
+    out,
+    client: opts.auth?.client,
+    createProvider: opts.createProvider,
+  });
+  const initial = { provider: config.provider, model: args.model ?? config.model };
   const warnings = [...configWarnings];
   if (logWarnings) {
     for (const warning of configWarnings) out.info(`sift: warning: ${warning}`);
   }
 
   const rgPath = (opts.rgPath ?? resolveRipgrep)();
-  const ws = new Workspace(opts.cwd);
-  const provider =
-    config.provider === "chatgpt"
-      ? await prepareChatGPT(ws, opts, out, (notice) =>
-          logWarnings ? out.info(`sift: ${notice}`) : warnings.push(notice),
-        )
-      : prepareApiKey(config, configPath, opts, out);
+  const notice = await providers.activate(initial.provider);
+  if (notice) {
+    if (logWarnings) out.info(`sift: ${notice}`);
+    else warnings.push(notice);
+  }
 
   const contextFile =
     args.noContextFile || !config.contextFile
@@ -231,105 +224,15 @@ async function prepareCommon(
           if (logWarnings) out.info(`sift: warning: ${message}`);
         });
   const date = args.date ?? localDate((opts.now ?? (() => new Date()))());
-  const initialModel = args.model ?? config.model;
-
-  const createProvider = (model: string): Provider => {
-    const settings = provider.settings(model);
-    if (opts.createProvider) return opts.createProvider(settings);
-    return "provider" in settings
-      ? new ResponsesProvider({
-          baseUrl: CHATGPT_BASE_URL,
-          model: settings.model,
-          getApiKey: settings.getApiKey,
-        })
-      : new OpenAICompatProvider({
-          baseUrl: settings.baseUrl,
-          model: settings.model,
-          getApiKey: () => settings.apiKey,
-        });
-  };
-
   const registry = createRegistry(
     createTools({
       rgPath,
       executor: new LocalExecutor(),
-      credentialEnvNames: provider.credentialEnvNames,
+      credentialEnvNames: providers.credentialEnvNames,
     }),
   );
 
-  return { ws, contextFile, date, initialModel, createProvider, registry, warnings };
-}
-
-interface PreparedProvider {
-  readonly settings: (model: string) => ProviderSettings;
-  readonly credentialEnvNames: readonly string[];
-}
-
-function prepareApiKey(
-  config: ApiKeyConfig,
-  configPath: string,
-  opts: CliOptions,
-  out: Output,
-): PreparedProvider {
-  const apiKey = opts.env[config.apiKeyEnv]?.trim() ?? "";
-  if (apiKey === "") {
-    throw new ConfigError(
-      `${config.apiKeyEnv} is not set; it should hold the API key (apiKeyEnv in ${configPath})`,
-    );
-  }
-  out.redact(apiKey);
-  return {
-    settings: (model) => ({ baseUrl: config.baseUrl, model, apiKey }),
-    credentialEnvNames: [config.apiKeyEnv],
-  };
-}
-
-async function prepareChatGPT(
-  ws: Workspace,
-  opts: CliOptions,
-  out: Output,
-  notify: (notice: string) => void,
-): Promise<PreparedProvider> {
-  const dir = defaultAuthDir(opts.env);
-  if (contains(ws.root, dir)) {
-    throw new ConfigError(
-      `the workspace ${ws.root} contains the ChatGPT sign-in (${dir}); start sift in a project directory so its tools cannot read it`,
-    );
-  }
-  const session = new ChatGPTSession({ dir, client: opts.auth?.client ?? new AuthClient() });
-  try {
-    out.redact(session.currentAccessToken());
-    if (await claimPlanNotice(dir)) notify(PLAN_NOTICE);
-  } catch (err) {
-    if (err instanceof AuthError) throw new ConfigError(err.message, { cause: err });
-    throw err;
-  }
-  const getApiKey: ChatGPTSession["getAccessToken"] = async (request) => {
-    try {
-      const token = await session.getAccessToken(request);
-      out.redact(token);
-      return token;
-    } catch (err) {
-      if (err instanceof AuthError) throw new APIError("auth", err.message, { cause: err });
-      throw err;
-    }
-  };
-  return {
-    settings: (model) => ({ provider: "chatgpt", model, getApiKey }),
-    credentialEnvNames: [],
-  };
-}
-
-function contains(root: string, dir: string): boolean {
-  const real = (p: string) => {
-    try {
-      return realpathSync(p);
-    } catch {
-      return path.resolve(p);
-    }
-  };
-  const rel = path.relative(real(root), real(dir));
-  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+  return { ws, contextFile, date, initial, providers, registry, warnings };
 }
 
 async function reportLoginProvider(file: string, out: Output): Promise<void> {

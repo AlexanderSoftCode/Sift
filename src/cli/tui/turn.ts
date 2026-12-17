@@ -7,7 +7,14 @@ export function createTurnView(
   showThinking: boolean,
   clean: (text: string) => string,
   scheduleFrame: () => void,
+  overlap: () => number,
 ) {
+  // Only the tail of the previous chunk can join a new delta to form a secret.
+  function append(previous: string, delta: string) {
+    const split = Math.max(0, previous.length - overlap());
+    return previous.slice(0, split) + clean(previous.slice(split) + delta);
+  }
+
   let reasoning: { index: number; text: string } | undefined;
   let reply: { index: number; markdown: string } | undefined;
   const tools = new Map<string, { name: string; args: string; startedAt: number }>();
@@ -32,7 +39,7 @@ export function createTurnView(
           turn.status = "Thinking…";
           if (reply) endBlocks();
           if (showThinking) {
-            const text = (reasoning?.text ?? "") + clean(event.text);
+            const text = append(reasoning?.text ?? "", event.text);
             const item: TranscriptItem = { kind: "reasoning", text };
             if (reasoning) transcript.replace(reasoning.index, item);
             else reasoning = { index: transcript.push(item), text };
@@ -44,7 +51,7 @@ export function createTurnView(
         case "text_delta": {
           turn.status = "Responding…";
           reasoning = undefined;
-          const markdown = (reply?.markdown ?? "") + clean(event.text);
+          const markdown = append(reply?.markdown ?? "", event.text);
           const item: TranscriptItem = { kind: "reply", markdown };
           if (reply) transcript.replace(reply.index, item);
           else reply = { index: transcript.push(item), markdown };

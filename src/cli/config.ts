@@ -3,7 +3,7 @@ import path from "node:path";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const KNOWN_FIELDS = new Set(["provider", "baseUrl", "model", "apiKeyEnv", "contextFile"]);
+const KNOWN_FIELDS = new Set(["provider", "providers", "model", "contextFile"]);
 
 export class ConfigError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -12,21 +12,18 @@ export class ConfigError extends Error {
   }
 }
 
-export interface ApiKeyConfig {
-  readonly provider?: undefined;
+export interface ProviderConfig {
   readonly baseUrl: string;
-  readonly model: string;
   readonly apiKeyEnv: string;
-  readonly contextFile: boolean;
 }
-
-export interface ChatGPTConfig {
-  readonly provider: "chatgpt";
+export interface Config {
+  readonly provider: string;
   readonly model: string;
+  readonly providers: Readonly<Record<string, ProviderConfig>>;
   readonly contextFile: boolean;
 }
-
-export type Config = ApiKeyConfig | ChatGPTConfig;
+export const API_EXAMPLE =
+  '{ "provider": "openai", "model": "<model>", "providers": { "openai": { "baseUrl": "https://api.openai.com/v1", "apiKeyEnv": "OPENAI_API_KEY" } } }';
 
 export interface LoadedConfig {
   readonly config: Config;
@@ -47,7 +44,7 @@ export async function loadConfig(file: string): Promise<LoadedConfig> {
     const code = (err as NodeJS.ErrnoException)?.code;
     if (code === "ENOENT") {
       throw new ConfigError(
-        `no config file at ${file}\nFor a ChatGPT plan, sign in with sift login if needed and use { "provider": "chatgpt", "model": "<model>" }.\nFor an API key, set baseUrl, model and apiKeyEnv.`,
+        `no config file at ${file}\nFor a ChatGPT plan, sign in with sift login if needed and use { "provider": "chatgpt", "model": "<model>" }.\nFor an API key, use ${API_EXAMPLE}.`,
         { cause: err },
       );
     }
@@ -63,36 +60,57 @@ export async function loadConfig(file: string): Promise<LoadedConfig> {
 }
 
 export function parseConfig(raw: unknown, file: string): LoadedConfig {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+  if (!isObject(raw)) {
     throw new ConfigError(`${file}: must be a JSON object`);
   }
-  const fields = raw as Record<string, unknown>;
-  const warnings = Object.keys(fields)
-    .filter((key) => !KNOWN_FIELDS.has(key))
-    .map((key) => `${file}: unknown field ${JSON.stringify(key)} ignored`);
-
-  const provider = fields.provider;
-  if (provider === "chatgpt") {
-    const model = requiredString(fields, "model", file);
-    const contextFile = contextFileField(fields, file);
-    for (const key of ["baseUrl", "apiKeyEnv"]) {
-      if (key in fields) warnings.push(`${file}: ${key} is ignored with "provider": "chatgpt"`);
-    }
-    return { config: { provider, model, contextFile }, warnings };
+  const fields = raw;
+  const legacy = ["baseUrl", "apiKeyEnv"].filter((key) => Object.hasOwn(fields, key));
+  if (fields.provider === undefined && legacy.length)
+    throw new ConfigError(`${file}: old API-key config format. Use ${API_EXAMPLE}`);
+  const provider = requiredString(fields, "provider", file);
+  const warnings: string[] = [];
+  for (const key of Object.keys(fields)) {
+    if (provider === "chatgpt" && legacy.includes(key))
+      warnings.push(`${file}: ${key} is ignored with "provider": "chatgpt"`);
+    else if (!KNOWN_FIELDS.has(key))
+      warnings.push(`${file}: unknown field ${JSON.stringify(key)} ignored`);
   }
-  if (provider !== undefined) {
-    throw new ConfigError(`${file}: provider must be "chatgpt" or left out`);
+  const entries = fields.providers === undefined ? {} : fields.providers;
+  if (!isObject(entries)) throw new ConfigError(`${file}: providers must be a JSON object`);
+  const providers: Record<string, ProviderConfig> = {};
+  for (const [name, entry] of Object.entries(entries)) {
+    if (!/^[a-z0-9][a-z0-9_-]*$/.test(name))
+      throw new ConfigError(`${file}: invalid provider name ${JSON.stringify(name)}`);
+    if (name === "chatgpt")
+      throw new ConfigError(`${file}: chatgpt is built in and cannot be redefined`);
+    const location = `${file}: providers.${name}`;
+    if (!isObject(entry)) throw new ConfigError(`${location} must be a JSON object`);
+    const baseUrl = requiredString(entry, "baseUrl", location);
+    checkBaseUrl(baseUrl, location);
+    const apiKeyEnv = requiredString(entry, "apiKeyEnv", location);
+    if (!ENV_NAME.test(apiKeyEnv))
+      throw new ConfigError(`${location}: apiKeyEnv must be an environment variable name`);
+    for (const key of Object.keys(entry))
+      if (key !== "baseUrl" && key !== "apiKeyEnv")
+        warnings.push(`${location}: unknown field ${JSON.stringify(key)} ignored`);
+    providers[name] = { baseUrl, apiKeyEnv };
   }
-
-  const baseUrl = requiredString(fields, "baseUrl", file);
-  checkBaseUrl(baseUrl, file);
-  const model = requiredString(fields, "model", file);
-  const apiKeyEnv = requiredString(fields, "apiKeyEnv", file);
-  if (!ENV_NAME.test(apiKeyEnv)) {
-    throw new ConfigError(`${file}: apiKeyEnv must be an environment variable name`);
-  }
-  const contextFile = contextFileField(fields, file);
-  return { config: { baseUrl, model, apiKeyEnv, contextFile }, warnings };
+  if (provider !== "chatgpt" && !Object.hasOwn(providers, provider))
+    throw new ConfigError(
+      `${file}: unknown provider ${JSON.stringify(provider)}. Known providers: ${[...Object.keys(providers), "chatgpt"].join(", ")}`,
+    );
+  return {
+    config: {
+      provider,
+      providers,
+      model: requiredString(fields, "model", file),
+      contextFile: contextFileField(fields, file),
+    },
+    warnings,
+  };
+}
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function contextFileField(fields: Record<string, unknown>, file: string): boolean {

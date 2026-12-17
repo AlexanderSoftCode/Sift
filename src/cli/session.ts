@@ -6,12 +6,13 @@ import type { ToolRegistry } from "../tools/registry";
 import type { Workspace } from "../tools/workspace";
 import { buildContextMessage, type ContextFile } from "./context";
 import { SYSTEM_PROMPT } from "./prompt";
+import type { ProviderSet, Selection } from "./providers";
 
 interface SessionOptions {
   readonly workspace: Workspace;
   readonly registry: ToolRegistry;
-  readonly createProvider: (model: string) => Provider;
-  readonly initialModel: string;
+  readonly providers: Pick<ProviderSet, "create" | "activate">;
+  readonly initial: Selection;
   readonly contextFile?: ContextFile;
   readonly date: string;
 }
@@ -21,13 +22,14 @@ export class Session {
   private readonly reads = new ReadTracker();
   private messages: readonly Message[] = [];
   private controller: AbortController | undefined;
-  private currentModel: string;
+  private current: Selection;
+  private switching = false;
   private provider: Provider;
   private totals: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
 
   constructor(private readonly opts: SessionOptions) {
-    this.currentModel = opts.initialModel;
-    this.provider = opts.createProvider(this.currentModel);
+    this.current = opts.initial;
+    this.provider = opts.providers.create(this.current);
   }
 
   get workspaceRoot() {
@@ -37,7 +39,10 @@ export class Session {
     return this.opts.contextFile;
   }
   get model() {
-    return this.currentModel;
+    return this.current.model;
+  }
+  get selection() {
+    return this.current;
   }
   get usage(): Readonly<Usage> {
     return this.totals;
@@ -46,7 +51,7 @@ export class Session {
     return this.messages.filter((m) => m.role === "user").length;
   }
   get busy() {
-    return this.controller !== undefined;
+    return this.switching || this.controller !== undefined;
   }
 
   private requireIdle() {
@@ -55,8 +60,30 @@ export class Session {
 
   setModel(model: string) {
     this.requireIdle();
-    this.provider = this.opts.createProvider(model);
-    this.currentModel = model;
+    const previous = this.current;
+    this.commit(model === previous.model ? previous : { provider: previous.provider, model });
+    return this.current.effort === undefined ? previous.effort : undefined;
+  }
+  private commit(next: Selection) {
+    this.provider = this.opts.providers.create(next);
+    this.current = next;
+  }
+  async select(next: Selection) {
+    this.requireIdle();
+    if (next.provider === this.current.provider) {
+      this.commit(next);
+      return;
+    }
+    this.switching = true;
+    try {
+      const provider = this.opts.providers.create(next);
+      const notice = await this.opts.providers.activate(next.provider);
+      this.current = next;
+      this.provider = provider;
+      return notice;
+    } finally {
+      this.switching = false;
+    }
   }
 
   clear() {

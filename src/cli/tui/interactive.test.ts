@@ -124,8 +124,11 @@ function startSession(opts: SessionOptions) {
     session: new Session({
       workspace: new Workspace(dir),
       registry: opts.registry ?? createRegistry([]),
-      createProvider: opts.createProvider ?? (() => opts.provider),
-      initialModel: MODEL,
+      providers: {
+        create: ({ model }) => opts.createProvider?.(model) ?? opts.provider,
+        activate: async () => undefined,
+      },
+      initial: { provider: "test", model: MODEL },
       ...(opts.contextFile ? { contextFile: opts.contextFile } : {}),
       date: "2026-12-07",
     }),
@@ -629,7 +632,10 @@ test("SIGTERM during streaming restores the terminal and removes listeners", asy
 test("streamed progress and provider errors are scrubbed before rendering", async () => {
   const secret = "private-test-value";
   const provider = new ScriptedProvider([
-    { chunks: [`checking ${secret}`], error: new Error(`failed ${secret}\x1b[5J`) },
+    {
+      chunks: ["checking private-", "test-value", " private-\x07test-value"],
+      error: new Error(`failed ${secret}\x1b[5J`),
+    },
     { chunks: ["recovered"], reply: text("recovered") },
   ]);
   const s = startSession({ cols: 100, rows: 20, provider });
@@ -637,7 +643,7 @@ test("streamed progress and provider errors are scrubbed before rendering", asyn
   await s.ask("start");
   await s.ask("retry");
   const lines = (await s.screen.lines()).join("\n");
-  expect(lines).toContain("checking [redacted]");
+  expect(lines).toContain("checking [redacted] [redacted]");
   expect(lines).toContain("Provider error: failed [redacted]");
   expect(lines).toContain("recovered");
   expect(s.raw.join("")).not.toContain(secret);
@@ -662,4 +668,23 @@ test("each turn stops its spinner before the next prompt or exit", async () => {
     start.mockRestore();
     stop.mockRestore();
   }
+});
+
+test("a failed direct model change reports the error and keeps the session usable", async () => {
+  const provider = new ScriptedProvider([{ reply: text("ok") }]);
+  const s = startSession({
+    cols: 100,
+    rows: 20,
+    provider,
+    createProvider(model) {
+      if (model !== MODEL) throw new Error("sign-in expired");
+      return provider;
+    },
+  });
+  await waitFor(s.screen, (rows) => rows.some((row) => row.includes("❯")));
+  s.stdin.send("/model another\r");
+  await s.ask("retry");
+  expect((await s.screen.lines()).join("\n")).toContain("sign-in expired");
+  expect(provider.requests).toHaveLength(1);
+  await s.exit();
 });
