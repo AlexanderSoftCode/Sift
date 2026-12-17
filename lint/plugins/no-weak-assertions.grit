@@ -1,0 +1,44 @@
+language js;
+
+// Flags weak or tautological assertions in tests so assertions verify
+// concrete values, shapes, or errors instead of merely truthiness/existence.
+or {
+  `expect(true).toBe(true)` as $call where {
+    register_diagnostic(
+      span = $call,
+      message = "Tautological assertion (`expect(true).toBe(true)`). Assert actual behavior or return values.",
+      severity = "error"
+    )
+  },
+  `expect(false).toBe(false)` as $call where {
+    register_diagnostic(
+      span = $call,
+      message = "Tautological assertion (`expect(false).toBe(false)`). Assert actual behavior or return values.",
+      severity = "error"
+    )
+  },
+  `$target.toBeDefined()` as $call where {
+    $target <: contains `expect($_)`,
+    register_diagnostic(
+      span = $call,
+      message = "Weak assertion (`.toBeDefined()`). Assert the specific expected value, shape, or error instead.",
+      severity = "error"
+    )
+  },
+  `$target.toBeTruthy()` as $call where {
+    $target <: contains `expect($_)`,
+    register_diagnostic(
+      span = $call,
+      message = "Weak assertion (`.toBeTruthy()`). Assert the exact expected value (e.g., `.toBe(true)` or `.toEqual(...)`).",
+      severity = "error"
+    )
+  },
+  `$target.toBeFalsy()` as $call where {
+    $target <: contains `expect($_)`,
+    register_diagnostic(
+      span = $call,
+      message = "Weak assertion (`.toBeFalsy()`). Assert the exact expected value (e.g., `.toBe(false)`, `.toBeUndefined()`, or `.toBeNull()`).",
+      severity = "error"
+    )
+  }
+}

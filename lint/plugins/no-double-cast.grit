@@ -1,0 +1,9 @@
+language js;
+
+`$expr as unknown as $target` as $cast where {
+  register_diagnostic(
+    span = $cast,
+    message = "Avoid double type assertion (`as unknown as ...`). Narrow the type properly with a type guard or schema.",
+    severity = "error"
+  )
+}
