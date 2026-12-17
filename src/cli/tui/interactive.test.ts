@@ -548,3 +548,53 @@ describe("runInteractive (regression specs)", () => {
     await s.exit();
   });
 });
+
+for (const [key, code] of [
+  ["Escape", "\x1b"],
+  ["Ctrl+C", "\x03"],
+] as const) {
+  test(`${key} interrupts without submitting or losing the draft`, async () => {
+    const provider = new ScriptedProvider([
+      { chunks: ["partial answer"], hang: true },
+      { chunks: ["recovered"], reply: text("recovered") },
+    ]);
+    const s = startSession({ cols: 100, rows: 20, provider });
+    await s.send("start");
+    await waitFor(s.screen, (rows) => rows.some((row) => row.includes("partial answer")));
+    s.stdin.send("next prompt\r");
+    s.stdin.send(code);
+    await waitFor(s.screen, (rows) => rows.some((row) => row.includes("Interrupted.")));
+    expect(provider.requests).toHaveLength(1);
+    await s.ask("");
+    expect(provider.requests[1]?.messages.slice(-2)).toEqual([
+      text("partial answer"),
+      { role: "user", content: "next prompt" },
+    ]);
+    expect(await s.exit()).toBe(0);
+    expect(s.stdin.rawMode).toBe(false);
+    expect(s.raw.join("")).toContain("\x1b[?2004l");
+  });
+}
+
+test("thinking only affects display and clear leaves earlier output visible", async () => {
+  const answer = { ...text("visible answer"), reasoning_content: "hidden reasoning" };
+  const provider = new ScriptedProvider([
+    { reasoningChunks: ["hidden reasoning"], chunks: ["visible answer"], reply: answer },
+    { reply: text("second") },
+    { reply: text("third") },
+  ]);
+  const s = startSession({ cols: 100, rows: 30, provider });
+  await waitFor(s.screen, (rows) => rows.some((row) => row.includes("❯")));
+  s.stdin.send("/thinking\r");
+  await s.ask("first");
+  await s.ask("follow up");
+  expect(provider.requests[1]?.messages.at(-2)).toEqual(answer);
+  s.stdin.send("/clear\r");
+  await s.ask("fresh");
+  expect(provider.requests[2]?.messages).toHaveLength(2);
+  const output = (await s.screen.lines()).join("\n");
+  expect(output).toContain("visible answer");
+  expect(output).toContain("Conversation cleared.");
+  expect(output).not.toContain("hidden reasoning");
+  await s.exit();
+});
