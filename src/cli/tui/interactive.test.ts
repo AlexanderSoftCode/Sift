@@ -12,10 +12,11 @@ import { createRegistry, type ToolRegistry } from "../../tools/registry";
 import { resolveRipgrep } from "../../tools/ripgrep";
 import { Workspace } from "../../tools/workspace";
 import type { ContextFile } from "../context";
+import { Defaults } from "../defaults";
 import { Output } from "../output";
 import { Session } from "../session";
 import { MemoryStream } from "../test_streams";
-import { type InteractiveInput, runInteractive } from "./interactive";
+import { type InteractiveInput, type InteractiveOptions, runInteractive } from "./interactive";
 import { renderMarkdown } from "./markdown";
 import { TestScreen } from "./test_screen";
 
@@ -88,6 +89,8 @@ class PacedProvider implements Provider {
 }
 
 interface SessionOptions {
+  defaults?: Defaults;
+  source?: InteractiveOptions["source"];
   readonly cols: number;
   readonly rows: number;
   readonly provider: Provider;
@@ -121,6 +124,10 @@ function startSession(opts: SessionOptions) {
   const signals = new EventEmitter();
   const out = new Output(new MemoryStream(), new MemoryStream());
   const done = runInteractive({
+    defaults:
+      opts.defaults ??
+      new Defaults(path.join(dir, "config.json"), { provider: "test", model: MODEL }),
+    source: opts.source,
     session: new Session({
       workspace: new Workspace(dir),
       registry: opts.registry ?? createRegistry([]),
@@ -686,5 +693,168 @@ test("a failed direct model change reports the error and keeps the session usabl
   await s.ask("retry");
   expect((await s.screen.lines()).join("\n")).toContain("sign-in expired");
   expect(provider.requests).toHaveLength(1);
+  await s.exit();
+});
+
+for (const cols of [60, 100])
+  test(`model picker discovery, filtering and resize at ${cols} columns`, async () => {
+    const pending =
+      Promise.withResolvers<{ id: string; name?: string; contextWindow?: number }[]>();
+    let signal: AbortSignal | undefined;
+    const s = startSession({
+      cols,
+      rows: 30,
+      provider: new ScriptedProvider([]),
+      source: {
+        list: () => [
+          { name: "test", ready: true },
+          { name: "chatgpt", ready: true },
+        ],
+        metadata: (_, id) => ({ id }),
+        listModels: async (name, cancel) => {
+          if (name === "chatgpt") throw Error("offline");
+          signal = cancel;
+          return pending.promise;
+        },
+      },
+    });
+    const see = (text: string) => waitFor(s.screen, (lines) => lines.join("\n").includes(text));
+    await see("❯");
+    s.stdin.send("/model\r");
+    await see("Loading models");
+    await see("chatgpt: offline");
+    s.stdin.send("\x1b");
+    await see("Ask anything");
+    expect(signal?.aborted).toBe(true);
+    s.stdin.send("/model\r");
+    pending.resolve([
+      { id: "flash", name: "DeepSeek V4.1 Flash", contextWindow: 128000 },
+      { id: "pro" },
+    ]);
+    await see("flash");
+    s.stdin.send("v4.1");
+    await see('Use "v4.1" with test');
+    expect((await s.screen.visible()).join("\n")).toContain("→   flash  128.0k");
+    s.resize(cols === 60 ? 100 : 60, 30);
+    await Bun.sleep(65);
+    expect((await s.screen.visible()).join("\n")).not.toContain("    pro");
+    s.stdin.send("\x1b[B\r");
+    await see("Switched model to v4.1");
+    await s.exit();
+  });
+
+test("plan and API defaults stay distinct, a failed save keeps the picker open", async () => {
+  const s = startSession({
+    cols: 100,
+    rows: 30,
+    provider: new ScriptedProvider([]),
+    source: {
+      list: () => [
+        { name: "test", ready: true },
+        { name: "chatgpt", ready: true },
+      ],
+      metadata: (_, id) => ({ id }),
+      listModels: async (provider) => [
+        {
+          id: MODEL,
+          ...(provider === "chatgpt" ? { contextWindow: 272000, maxContextWindow: 872000 } : {}),
+          efforts: ["high"],
+          descriptions: { high: "More reasoning" },
+        },
+      ],
+    },
+  });
+  const see = (text: string) => waitFor(s.screen, (lines) => lines.join("\n").includes(text));
+  await see("❯");
+  s.stdin.send("/model\r");
+  await see("ChatGPT · Plan");
+  expect((await s.screen.visible()).join("\n")).toContain("test-model  272k / 872k max");
+  s.stdin.send("\x1b[B\x13");
+  await see("Saved model default");
+  s.stdin.send("/effort\r");
+  await see("More reasoning");
+  s.stdin.send("\x1b[B\x13");
+  await see("Saved effort default");
+  await see("chatgpt/test-model · effort high · thinking");
+  const file = path.join(dir, "defaults.json");
+  expect((await Bun.file(file).json()).configs["config.json"]).toEqual({
+    selection: { provider: "chatgpt", model: MODEL },
+    efforts: { chatgpt: { [MODEL]: "high" } },
+  });
+  s.stdin.send("/model\r");
+  await see("→ ✓ test-model · default");
+  await writeFile(file, "broken");
+  s.stdin.send("\x1b[A\x13");
+  await see("Cannot read valid defaults");
+  expect(await Bun.file(file).text()).toBe("broken");
+  expect((await s.screen.visible()).join("\n")).toContain("Select a model");
+  s.stdin.send("\r");
+  await see("API charges may apply");
+  await s.exit();
+});
+
+test("typing an unknown effort selects the typed level on Enter and default clears it", async () => {
+  const s = startSession({ cols: 100, rows: 20, provider: new ScriptedProvider([]) });
+  const see = (text: string) => waitFor(s.screen, (lines) => lines.join("\n").includes(text), 700);
+  await see("❯");
+  s.stdin.send("/effort\r");
+  await see("Supported effort levels are unknown");
+  s.stdin.send("custom\r");
+  await see("Reasoning effort: custom");
+  s.stdin.send("/effort default\r");
+  await see("Reasoning effort: default");
+  await s.exit();
+});
+
+test("saving the active model skips switch/effort warnings, no-op keys keep errors, and duplicate ids do not trap navigation", async () => {
+  const file = path.join(dir, "defaults.json");
+  await writeFile(
+    file,
+    JSON.stringify({
+      version: 1,
+      configs: { "config.json": { efforts: { test: { [MODEL]: "unsupported" } } } },
+    }),
+  );
+  const defaults = new Defaults(path.join(dir, "config.json"), { provider: "test", model: MODEL });
+  await defaults.load([]);
+  const s = startSession({
+    cols: 100,
+    rows: 30,
+    defaults,
+    provider: new ScriptedProvider([]),
+    source: {
+      list: () => [{ name: "test", ready: true }],
+      metadata: (_, id) => ({ id, efforts: ["low"] }),
+      listModels: async () => [
+        { id: MODEL, efforts: ["low"] },
+        { id: MODEL, efforts: ["low"] },
+        { id: "next-model" },
+      ],
+    },
+  });
+  const see = (text: string) => waitFor(s.screen, (lines) => lines.join("\n").includes(text));
+  await see("❯");
+  // Saving the active model should not warn about an unused saved effort or say "Switched model"
+  s.stdin.send("/model\r");
+  await see("next-model");
+  s.stdin.send("\x13");
+  await see("Saved model default");
+  const afterSave = (await s.screen.lines()).join("\n");
+  expect(afterSave).not.toContain("Ignoring unsupported saved effort");
+  expect(afterSave).not.toContain(`Switched model to ${MODEL}`);
+
+  // Corrupt defaults: a no-op key (Left arrow) must not clear the visible error
+  await writeFile(file, "broken");
+  s.stdin.send("/model\r");
+  await see("next-model");
+  s.stdin.send("\x13");
+  await see("Cannot read valid defaults");
+  s.stdin.send("\x1b[D");
+  await Bun.sleep(50);
+  expect((await s.screen.visible()).join("\n")).toContain("Cannot read valid defaults");
+
+  // Duplicate model IDs must not trap Down-arrow navigation
+  s.stdin.send("\x1b[B\r");
+  await see("Switched model to next-model");
   await s.exit();
 });

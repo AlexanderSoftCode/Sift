@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import catalog from "./catalog.json";
-import { compatibleEffort, effortLevels } from "./effort";
+import { bundled } from "./effort";
 import { listModels } from "./models";
 import { OpenAICompatProvider } from "./openai";
 import { ResponsesProvider } from "./responses";
@@ -42,13 +42,25 @@ test("plan discovery keeps listed slugs and extracts level objects", async () =>
         {
           slug: "a",
           display_name: "A",
+          context_window: 272000,
+          max_context_window: 872000,
           visibility: "list",
           supported_reasoning_levels: [{ effort: "low", description: "Fast" }, { effort: "high" }],
           default_reasoning_level: "low",
         },
       ],
     }),
-  ).toEqual([{ id: "a", name: "A", efforts: ["low", "high"], defaultEffort: "low" }]);
+  ).toEqual([
+    {
+      id: "a",
+      name: "A",
+      contextWindow: 272000,
+      maxContextWindow: 872000,
+      efforts: ["low", "high"],
+      defaultEffort: "low",
+      descriptions: { low: "Fast" },
+    },
+  ]);
 });
 test.each([
   [401, "auth"],
@@ -90,29 +102,16 @@ test("cancel while credentials are pending skips fetch", async () => {
   await expect(result).rejects.toMatchObject({ kind: "cancelled" });
   expect(fetched).toBe(false);
 });
-test("only exact host and model matches use bundled fallback levels", () => {
+test("only exact host and model matches use bundled fallback metadata", () => {
   for (const [host, models] of Object.entries(catalog)) {
-    for (const [id, levels] of Object.entries(models)) {
-      expect(effortLevels({ id }, `https://${host}/v1`)).toEqual(levels);
-      expect(effortLevels({ id }, baseUrl)).toBeUndefined();
-      expect(effortLevels({ id, efforts: ["custom"] }, `https://${host}/v1`)).toEqual(["custom"]);
+    for (const [id, metadata] of Object.entries(models)) {
+      expect(bundled(id, `https://${host}/v1`)).toEqual(metadata);
+      expect(bundled(id, baseUrl)).toBeUndefined();
     }
   }
   const openai = "https://api.openai.com/v1";
-  expect(effortLevels({ id: "unknown" }, openai)).toBeUndefined();
-  expect(effortLevels({ id: "constructor" }, openai)).toBeUndefined();
-});
-
-test("reported efforts take precedence and switching never clamps", () => {
-  const model = { id: "gpt-6.3-astra" };
-  const openai = "https://api.openai.com/v1";
-  const levels = effortLevels({ ...model, efforts: ["low", "high"] }, openai);
-  expect(compatibleEffort("high", levels)).toBe("high");
-  expect(compatibleEffort("max", levels)).toBeUndefined();
-  expect(compatibleEffort("high", undefined)).toBeUndefined();
-  expect(
-    effortLevels({ id: "deepseek-flash", efforts: ["low", "max"] }, "https://api.deepseek.com/v1"),
-  ).toEqual(["low", "max"]);
+  expect(bundled("unknown", openai)).toBeUndefined();
+  expect(bundled("constructor", openai)).toBeUndefined();
 });
 
 test("unset effort preserves exact wire bodies and explicit effort leaves the input prefix intact", async () => {

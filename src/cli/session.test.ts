@@ -82,7 +82,7 @@ test("switching models preserves full tool history and provider metadata", async
   expect(a.requests[0]?.messages).toEqual(firstMessages("start"));
   expect(session.usage).toEqual({ inputTokens: 30, outputTokens: 5, cacheReadTokens: 5 });
   expect(session.turnCount).toBe(1);
-  session.setModel("b");
+  await session.select({ provider: "test", model: "b" });
   await session.submit("next");
   const history: Message[] = [
     ...firstMessages("start"),
@@ -92,7 +92,7 @@ test("switching models preserves full tool history and provider metadata", async
     { role: "user", content: "next" },
   ];
   expect(b.requests[0]?.messages).toEqual(history);
-  session.setModel("a");
+  await session.select({ provider: "test", model: "a" });
   await session.submit("again");
   expect(a.requests[2]?.messages).toEqual([
     ...history,
@@ -139,7 +139,7 @@ test("a cancelled turn retains partial text and releases the session for retries
   await streamed.promise;
   expect(session.busy).toBe(true);
   await expect(session.submit("overlap")).rejects.toThrow("busy");
-  expect(() => session.setModel("b")).toThrow("busy");
+  await expect(session.select({ provider: "test", model: "b" })).rejects.toThrow("busy");
   expect(() => session.clear()).toThrow("busy");
   session.cancel();
   expect((await pending).kind).toBe("cancelled");
@@ -164,7 +164,7 @@ test("a failed model switch keeps the previous name and provider together", asyn
     if (model === "b") throw new Error("unavailable");
     return provider;
   });
-  expect(() => session.setModel("b")).toThrow("unavailable");
+  await expect(session.select({ provider: "test", model: "b" })).rejects.toThrow("unavailable");
   expect(session.model).toBe("a");
   expect((await session.submit("start")).kind).toBe("done");
   expect(provider.requests).toHaveLength(1);
@@ -219,11 +219,26 @@ test("selection is session-local and provider changes preserve every prior input
   expect(b.requests[0]?.tools).toEqual(a.requests[0]?.tools);
 });
 
-test("direct model selection preserves same-model effort and reports a reset on an unknown model", async () => {
-  const session = start(() => new ScriptedProvider([]));
-  await session.select({ ...session.selection, effort: "high" });
-  session.setModel("a");
-  expect(session.selection.effort).toBe("high");
-  expect(session.setModel("b")).toBe("high");
-  expect(session.selection.effort).toBeUndefined();
+test("a failed save rejects before activating the new provider", async () => {
+  let activated = false;
+  const session = new Session({
+    workspace: new Workspace(root),
+    registry: createRegistry([readFileTool]),
+    date,
+    initial: { provider: "one", model: "a" },
+    providers: {
+      create: () => new ScriptedProvider([]),
+      activate: async () => {
+        activated = true;
+        return "plan notice";
+      },
+    },
+  });
+  await expect(
+    session.select({ provider: "two", model: "b" }, async () => {
+      throw new Error("disk full");
+    }),
+  ).rejects.toThrow("disk full");
+  expect(activated).toBe(false);
+  expect(session.selection).toEqual({ provider: "one", model: "a" });
 });

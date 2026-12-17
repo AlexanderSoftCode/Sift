@@ -38,7 +38,7 @@ Commands:
 
 Options:
   -p, --prompt <text>       Run a single task non-interactively
-  -m, --model <name>        Use this model instead of the one in the config file
+  -m, --model <name>        Override the model within the selected provider
       --config <path>       Config file to read (default: $XDG_CONFIG_HOME/sift/config.json,
                             or ~/.config/sift/config.json)
       --no-context-file     Don't send the workspace's AGENTS.md or CLAUDE.md to the model

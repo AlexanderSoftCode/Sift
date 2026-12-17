@@ -4,7 +4,7 @@ import { AuthClient } from "../auth/client";
 import { AuthError } from "../auth/errors";
 import { ChatGPTSession, claimPlanNotice } from "../auth/session";
 import { defaultAuthDir, loadAuth } from "../auth/store";
-import { effortLevels } from "../provider/effort";
+import { bundled } from "../provider/effort";
 import { APIError } from "../provider/errors";
 import { listModels, type ModelInfo } from "../provider/models";
 import { type FetchLike, OpenAICompatProvider } from "../provider/openai";
@@ -16,6 +16,7 @@ import type { Output } from "./output";
 
 export const CHATGPT_BASE_URL = "https://api.openai.com/v1";
 export const PLAN_NOTICE = `using your ChatGPT plan; usage limits apply, manage them at ${MANAGE_USAGE_URL}`;
+const NON_CHAT_MODEL = /^(text-embedding-|tts-|dall-e-|whisper-|gpt-image-|omni-moderation-)/;
 
 export type ProviderSettings = { readonly effort?: string } & (
   | { readonly baseUrl: string; readonly model: string; readonly apiKey: string }
@@ -75,7 +76,10 @@ export class ProviderSet {
 
   private check(name: string) {
     if (name !== "chatgpt") {
-      if (!Object.hasOwn(this.config.providers, name)) throw new ConfigError("unknown provider");
+      if (!Object.hasOwn(this.config.providers, name))
+        throw new ConfigError(
+          `unknown provider ${JSON.stringify(name)} (known: ${[...Object.keys(this.config.providers), "chatgpt"].join(", ")})`,
+        );
       if (!this.keys.has(name))
         throw new ConfigError(
           `${this.config.providers[name]?.apiKeyEnv} is not set; it should hold the API key (apiKeyEnv in ${this.opts.configPath})`,
@@ -160,6 +164,14 @@ export class ProviderSet {
         });
   }
 
+  metadata(provider: string, id: string): ModelInfo {
+    if (provider === "chatgpt") {
+      const efforts = bundled(id, CHATGPT_BASE_URL)?.efforts;
+      return efforts ? { id, efforts } : { id };
+    }
+    const url = this.config.providers[provider]?.baseUrl;
+    return { id, ...(url ? bundled(id, url) : {}) };
+  }
   async listModels(provider: string, signal: AbortSignal): Promise<readonly ModelInfo[]> {
     const settings = this.credentials(provider);
     const opts =
@@ -167,7 +179,23 @@ export class ProviderSet {
         ? { baseUrl: CHATGPT_BASE_URL, getApiKey: settings.getApiKey }
         : { baseUrl: settings.baseUrl, getApiKey: () => settings.apiKey };
     const models = await listModels({ ...opts, fetch: this.opts.fetch }, signal);
-    return models.map((model) => ({ ...model, efforts: effortLevels(model, opts.baseUrl) }));
+    const seen = new Set<string>();
+    const out: ModelInfo[] = [];
+    for (const model of models) {
+      if (seen.has(model.id) || NON_CHAT_MODEL.test(model.id)) continue;
+      seen.add(model.id);
+      const fallback = bundled(model.id, opts.baseUrl);
+      const contextWindow =
+        model.contextWindow ??
+        (settings.provider === "chatgpt" ? undefined : fallback?.contextWindow);
+      const efforts = model.efforts ?? fallback?.efforts;
+      out.push({
+        ...model,
+        ...(contextWindow !== undefined ? { contextWindow } : {}),
+        ...(efforts !== undefined ? { efforts } : {}),
+      });
+    }
+    return out;
   }
 }
 
@@ -186,3 +214,5 @@ function contains(root: string, dir: string): boolean {
   const rel = path.relative(real(root), real(dir));
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
+
+export type { ModelInfo };

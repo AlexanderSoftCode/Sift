@@ -141,6 +141,8 @@ function moveRows(from: number, to: number): string {
 /** Truncate a styled line to `cols` cells so the terminal never auto-wraps it. */
 export function fitWidth(line: string, cols: number): string {
   if (Bun.stringWidth(line) <= cols) return line;
-  const cut = Bun.sliceAnsi(line, 0, cols);
+  let cut = Bun.sliceAnsi(line, 0, cols);
+  // Bun includes a wide glyph that starts in the last cell.
+  if (Bun.stringWidth(cut) > cols) cut = Bun.sliceAnsi(line, 0, Math.max(0, cols - 1));
   return `${cut}${RESET}${line.includes("\x1b]8;") ? OSC8_CLOSE : ""}`;
 }

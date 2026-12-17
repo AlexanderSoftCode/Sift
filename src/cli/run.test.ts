@@ -7,6 +7,7 @@ import { APIError } from "../provider/errors";
 import { calls, type Script, ScriptedProvider, text, toolCall } from "../provider/scripted";
 import type { Provider } from "../provider/types";
 import { RipgrepNotFoundError, resolveRipgrep } from "../tools/ripgrep";
+import { Defaults } from "./defaults";
 import { ONE_SHOT_NOTICE } from "./context";
 import type { CancelSignal, SignalSource } from "./exit";
 import { SYSTEM_PROMPT } from "./prompt";
@@ -467,4 +468,39 @@ test("inactive provider credentials are hidden from bash, diagnostics and replie
     if (saved === undefined) delete process.env.SIFT_INACTIVE;
     else process.env.SIFT_INACTIVE = saved;
   }
+});
+
+test("interactive defaults are scoped by config, provider and model, leaving one-shot requests alone", async () => {
+  const config = { provider: "example", model: "test-model" };
+  const saved = { provider: "second", model: "org/a", effort: "high" };
+  const endpoint = { baseUrl: "https://api.example.com/v1", apiKeyEnv: "SIFT_TEST_KEY" };
+  await writeConfig({ providers: { example: endpoint, second: endpoint } });
+  const defaults = new Defaults(configFile, config);
+  await defaults.save("model", saved);
+  await defaults.save("effort", saved);
+  const other = new Defaults(path.join(base, "other.json"), config);
+  await other.load([]);
+  expect(other.model).toEqual(config);
+  await other.save("effort", { ...saved, effort: "low" });
+  const interactive = (args: string[]) =>
+    cli(["--config", configFile, ...args], undefined, {
+      stdinIsTTY: true,
+      runInteractive: async () => 0,
+    });
+  expect((await interactive([])).settings).toMatchObject({ model: "org/a", effort: "high" });
+  expect((await interactive(["--model", "alt"])).settings?.effort).toBeUndefined();
+  expect((await run()).settings?.model).toBe("test-model");
+  await defaults.save("effort", { ...saved, effort: undefined });
+  expect((await interactive([])).settings?.effort).toBeUndefined();
+  expect(
+    (await Bun.file(path.join(base, "defaults.json")).json()).configs["config.json"].efforts,
+  ).toBeUndefined();
+  expect(defaults.effort({ provider: "constructor", model: "name" })).toBeUndefined();
+  await other.load([]);
+  expect(other.effort(saved)).toBe("low");
+  await defaults.save("model", { provider: "missing", model: "oops" });
+  const missing = await interactive([]);
+  expect(missing.code).toBe(2);
+  expect(missing.stderr).toContain('"missing"');
+  expect(missing.stderr).toContain("defaults.json");
 });

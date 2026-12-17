@@ -3,7 +3,9 @@ import { join } from "node:path";
 import { z } from "zod";
 
 const hosts = { openai: "api.openai.com", deepseek: "api.deepseek.com" };
+const nonChat = /^(text-embedding-|tts-|dall-e-|whisper-|gpt-image-|omni-moderation-)/;
 const model = z.object({
+  limit: z.object({ context: z.number().int().positive() }).optional().catch(undefined),
   reasoning_options: z
     .array(z.object({ type: z.string(), values: z.unknown().optional() }))
     .optional(),
@@ -12,17 +14,28 @@ const provider = z.object({ models: z.record(z.string().min(1), model) });
 const source = z.object({ openai: provider, deepseek: provider });
 const levels = z.array(z.string().regex(/^[a-z0-9_-]+$/)).min(1);
 
+interface Metadata {
+  efforts?: string[];
+  contextWindow?: number;
+}
 export async function updateModels(raw: unknown, output: string) {
   const data = source.parse(raw);
-  const catalog: Record<string, Record<string, string[]>> = {};
+  const catalog: Record<string, Record<string, Metadata>> = {};
   for (const name of Object.keys(hosts) as (keyof typeof hosts)[]) {
-    const entries: [string, string[]][] = [];
+    const entries: [string, Metadata][] = [];
     const models = data[name].models;
     for (const id of Object.keys(models).sort()) {
+      if (nonChat.test(id)) continue;
       const effort = models[id]?.reasoning_options?.find((option) => option.type === "effort");
-      if (effort) entries.push([id, levels.parse(effort.values)]);
+      const contextWindow = models[id]?.limit?.context;
+      if (effort || contextWindow)
+        entries.push([
+          id,
+          { efforts: effort ? levels.parse(effort.values) : undefined, contextWindow },
+        ]);
     }
-    if (!entries.length) throw new Error(`No effort levels for ${name}`);
+    if (!entries.some(([, value]) => value.efforts))
+      throw new Error(`No effort levels for ${name}`);
     catalog[hosts[name]] = Object.fromEntries(entries);
   }
 

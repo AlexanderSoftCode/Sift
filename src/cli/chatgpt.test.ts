@@ -464,7 +464,13 @@ test("availability and discovery leave the plan notice for the first activation"
       fetch: async (url, init) => {
         expect(url).toBe("https://api.openai.com/v1/models");
         expect(new Headers(init.headers).get("authorization")).toBe(`Bearer ${TOKEN}`);
-        return Response.json({ models: [{ slug: "gpt-test", visibility: "list" }] });
+        return Response.json({
+          models: [
+            { slug: "gpt-test", visibility: "list" },
+            { slug: "gpt-test", visibility: "list" },
+            { slug: "text-embedding-3-small", visibility: "list" },
+          ],
+        });
       },
     },
   );
@@ -473,6 +479,7 @@ test("availability and discovery leave the plan notice for the first activation"
     { name: "missing", ready: false, reason: expect.stringContaining("OTHER_KEY is not set") },
     { name: "chatgpt", ready: true },
   ]);
+  expect(providers.metadata("chatgpt", "gpt-5.4").contextWindow).toBeUndefined();
   expect(await providers.listModels("chatgpt", new AbortController().signal)).toEqual([
     { id: "gpt-test" },
   ]);

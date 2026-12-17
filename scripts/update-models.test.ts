@@ -17,6 +17,7 @@ afterEach(async () => {
 const metadata = {
   reasoning_options: [{ type: "toggle" }, { type: "effort", values: ["low", "max"] }],
   cost: { input: 1 },
+  limit: { context: 128000 },
 };
 const deepseek = { models: { flash: metadata } };
 
@@ -24,15 +25,25 @@ test("extract only explicit efforts in stable model order, preserving level orde
   await updateModels(
     {
       deepseek,
-      openai: { models: { z: metadata, skip: { reasoning: true }, "a/b": metadata } },
+      openai: {
+        models: {
+          z: metadata,
+          skip: { reasoning: true },
+          "text-embedding-3-small": { limit: { context: 8191 } },
+          "a/b": metadata,
+        },
+      },
       other: deepseek,
     },
     output,
   );
   const first = await Bun.file(output).text();
   expect(JSON.parse(first)).toEqual({
-    "api.openai.com": { "a/b": ["low", "max"], z: ["low", "max"] },
-    "api.deepseek.com": { flash: ["low", "max"] },
+    "api.openai.com": {
+      "a/b": { efforts: ["low", "max"], contextWindow: 128000 },
+      z: { efforts: ["low", "max"], contextWindow: 128000 },
+    },
+    "api.deepseek.com": { flash: { efforts: ["low", "max"], contextWindow: 128000 } },
   });
   await updateModels({ openai: { models: { "a/b": metadata, z: metadata } }, deepseek }, output);
   expect(await Bun.file(output).text()).toBe(first);
