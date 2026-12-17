@@ -7,6 +7,7 @@ export interface ModelInfo {
   readonly id: string;
   readonly name?: string;
   readonly contextWindow?: number;
+  readonly maxContextWindow?: number;
   readonly efforts?: readonly string[];
   readonly descriptions?: Readonly<Record<string, string>>;
   readonly defaultEffort?: string;
@@ -28,6 +29,7 @@ const planEntry = z.object({
   slug: label,
   display_name: optionalLabel,
   visibility: z.literal("list"),
+  max_context_window: context,
   context_window: context,
   supported_reasoning_levels: z
     .array(z.object({ effort: label, description: optionalLabel }))
@@ -65,6 +67,7 @@ function parseModels(raw: unknown): ModelInfo[] {
       const m = parsed.data;
       models.push({
         id: m.slug,
+        maxContextWindow: m.max_context_window,
         name: m.display_name,
         contextWindow: m.context_window,
         efforts: m.supported_reasoning_levels?.map((level) => level.effort),

@@ -751,8 +751,13 @@ test("plan and API defaults stay distinct, a failed save keeps the picker open",
         { name: "chatgpt", ready: true },
       ],
       metadata: (_, id) => ({ id }),
-      listModels: async () => [
-        { id: MODEL, efforts: ["high"], descriptions: { high: "More reasoning" } },
+      listModels: async (provider) => [
+        {
+          id: MODEL,
+          ...(provider === "chatgpt" ? { contextWindow: 272000, maxContextWindow: 872000 } : {}),
+          efforts: ["high"],
+          descriptions: { high: "More reasoning" },
+        },
       ],
     },
   });
@@ -760,6 +765,7 @@ test("plan and API defaults stay distinct, a failed save keeps the picker open",
   await see("❯");
   s.stdin.send("/model\r");
   await see("ChatGPT · Plan");
+  expect((await s.screen.visible()).join("\n")).toContain("test-model  272k / 872k max");
   s.stdin.send("\x1b[B\x13");
   await see("Saved model default");
   s.stdin.send("/effort\r");

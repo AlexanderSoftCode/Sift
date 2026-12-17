@@ -10,6 +10,14 @@ type Row = Choice & { value: Selection };
 const identity = ({ provider, model }: Selection) => JSON.stringify([provider, model]);
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
+function contextSize({ contextWindow, maxContextWindow }: ModelInfo) {
+  if (!contextWindow) return "";
+  if (!maxContextWindow || maxContextWindow <= contextWindow)
+    return `  ${formatTokens(contextWindow)}`;
+  const compact = (n: number) => formatTokens(n).replace(/\.0([kM])$/, "$1");
+  return `  ${compact(contextWindow)} / ${compact(maxContextWindow)} max`;
+}
+
 export class SelectionMenu {
   private cache = new Map<string, readonly ModelInfo[]>();
   private loading = new Set<string>();
@@ -141,7 +149,7 @@ export class SelectionMenu {
           continue;
         if (![m.id, m.name, provider].some((s) => s?.toLowerCase().includes(query.toLowerCase())))
           continue;
-        const size = m.contextWindow ? `  ${formatTokens(m.contextWindow)}` : "";
+        const size = contextSize(m);
         rows.push({
           id: identity(value),
           group,

@@ -42,6 +42,8 @@ test("plan discovery keeps listed slugs and extracts level objects", async () =>
         {
           slug: "a",
           display_name: "A",
+          context_window: 272000,
+          max_context_window: 872000,
           visibility: "list",
           supported_reasoning_levels: [{ effort: "low", description: "Fast" }, { effort: "high" }],
           default_reasoning_level: "low",
@@ -52,6 +54,8 @@ test("plan discovery keeps listed slugs and extracts level objects", async () =>
     {
       id: "a",
       name: "A",
+      contextWindow: 272000,
+      maxContextWindow: 872000,
       efforts: ["low", "high"],
       defaultEffort: "low",
       descriptions: { low: "Fast" },
