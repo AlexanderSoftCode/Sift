@@ -1,8 +1,7 @@
 import os from "node:os";
 import path from "node:path";
-import type { AgentEvent, RunEnd } from "../../agent/events";
 import { type CancelSignal, EXIT, SIGNAL_NUMBERS, type SignalSource } from "../exit";
-import { keyArg, type Output } from "../output";
+import type { Output } from "../output";
 import type { Session } from "../session";
 import {
   createEditorState,
@@ -19,7 +18,8 @@ import {
 import { sanitizeText } from "./markdown";
 import { MainScreen, type TerminalOutput } from "./screen";
 import { ansi, fileLink } from "./theme";
-import { formatElapsed, type Tone, Transcript, type TranscriptItem } from "./transcript";
+import { formatElapsed, type Tone, Transcript } from "./transcript";
+import { createTurnView, describeTurnEnd } from "./turn";
 
 export type { TerminalOutput } from "./screen";
 
@@ -29,6 +29,7 @@ const FRAME_MS = 33;
 const RESIZE_DEBOUNCE_MS = 40;
 const BRACKETED_PASTE_ON = "\x1b[?2004h";
 const BRACKETED_PASTE_OFF = "\x1b[?2004l";
+
 export interface InteractiveInput {
   readonly isTTY?: boolean;
   setRawMode?(mode: boolean): unknown;
@@ -49,11 +50,6 @@ export interface InteractiveOptions {
   readonly onResize?: (listener: () => void) => () => void;
 }
 
-interface Busy {
-  readonly startedAt: number;
-  status: string;
-}
-
 export async function runInteractive(opts: InteractiveOptions): Promise<number> {
   const { session } = opts;
   const screen = new MainScreen(opts.stdout);
@@ -65,7 +61,8 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
   let showThinking = true;
   let editor: EditorState = createEditorState();
   const paste = createPasteState();
-  let busy: Busy | undefined;
+  let busy: ReturnType<typeof createTurnView> | undefined;
+  let spinner: ReturnType<typeof setInterval> | undefined;
   let spinnerFrame = 0;
   let exited = false;
   let exitResolve: ((code: number) => void) | undefined;
@@ -147,96 +144,19 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
   });
 
   const handleTurn = async (prompt: string) => {
-    const turn: Busy = { startedAt: Date.now(), status: "Thinking…" };
+    const turn = createTurnView(transcript, showThinking, clean, scheduleFrame);
     busy = turn;
     transcript.push({ kind: "user", text: clean(prompt) });
 
     const firstItem = transcript.length;
-    let reasoning: { index: number; text: string } | undefined;
-    let reply: { index: number; markdown: string } | undefined;
-    const tools = new Map<string, { name: string; args: string; startedAt: number }>();
-
-    const update = (index: number, item: TranscriptItem) => transcript.replace(index, item);
-    const endBlocks = () => {
-      reasoning = undefined;
-      reply = undefined;
-    };
-
-    const onEvent = (event: AgentEvent) => {
-      switch (event.type) {
-        case "agent_start":
-        case "agent_end":
-        case "turn_start":
-        case "message_end":
-          return;
-        case "reasoning_delta": {
-          turn.status = "Thinking…";
-          if (reply) endBlocks();
-          if (showThinking) {
-            const text = (reasoning?.text ?? "") + clean(event.text);
-            const item: TranscriptItem = { kind: "reasoning", text };
-            if (reasoning) update(reasoning.index, item);
-            else reasoning = { index: transcript.push(item), text };
-            reasoning.text = text;
-          }
-          scheduleFrame();
-          return;
-        }
-        case "text_delta": {
-          turn.status = "Responding…";
-          reasoning = undefined;
-          const markdown = (reply?.markdown ?? "") + clean(event.text);
-          const item: TranscriptItem = { kind: "reply", markdown };
-          if (reply) update(reply.index, item);
-          else reply = { index: transcript.push(item), markdown };
-          reply.markdown = markdown;
-          scheduleFrame();
-          return;
-        }
-        case "tool_start": {
-          endBlocks();
-          tools.set(event.callId, { name: event.name, args: event.args, startedAt: Date.now() });
-          const arg = keyArg(event.name, event.args);
-          turn.status = clean(arg ? `${event.name}: ${arg}` : event.name);
-          scheduleFrame();
-          return;
-        }
-        case "tool_end": {
-          const info = tools.get(event.callId);
-          tools.delete(event.callId);
-          if (event.change) {
-            transcript.push({ kind: "change", change: event.change });
-          } else {
-            const name = info?.name ?? "tool";
-            const arg = info ? keyArg(info.name, info.args) : undefined;
-            const error = event.error
-              ? clean(event.content.split("\n", 1)[0] ?? "").replace(/^error: /, "")
-              : undefined;
-            transcript.push({
-              kind: "tool",
-              name,
-              ...(arg ? { arg: clean(arg) } : {}),
-              durationMs: info ? Date.now() - info.startedAt : 0,
-              ...(error ? { error } : {}),
-            });
-          }
-          turn.status = "Thinking…";
-          scheduleFrame();
-          return;
-        }
-        case "turn_end":
-          return;
-      }
-    };
-
-    const spinner = setInterval(() => {
+    spinner = setInterval(() => {
       spinnerFrame++;
       scheduleFrame();
     }, SPINNER_MS);
     flush();
 
     try {
-      const result = await session.submit(prompt, onEvent);
+      const result = await session.submit(prompt, turn.onEvent);
       const end = describeTurnEnd(result, clean, session.maxTurns);
       if (end) notice(end.tone, end.text);
       else if (transcript.length === firstItem) notice("info", "(done)");
@@ -244,6 +164,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
       notice("error", `internal error: ${clean(err instanceof Error ? err.message : String(err))}`);
     } finally {
       clearInterval(spinner);
+      spinner = undefined;
       busy = undefined;
       flush();
     }
@@ -396,6 +317,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
       exitResolve = resolve;
     });
   } finally {
+    if (spinner) clearInterval(spinner);
     if (frameTimer) clearTimeout(frameTimer);
     if (resizeTimer) clearTimeout(resizeTimer);
     screen.finish(transcript.render(screen.columns));
@@ -405,40 +327,6 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
     for (const { sig, listener } of signalListeners) opts.signals.off(sig, listener);
     if (opts.stdin.isTTY && opts.stdin.setRawMode) opts.stdin.setRawMode(false);
     opts.stdin.pause();
-  }
-}
-
-function describeTurnEnd(
-  end: RunEnd,
-  clean: (s: string) => string,
-  maxTurns: number,
-): { tone: Tone; text: string } | undefined {
-  const message = (cause: unknown) => clean(cause instanceof Error ? cause.message : String(cause));
-  switch (end.kind) {
-    case "done":
-      return undefined;
-    case "cancelled":
-      return { tone: "warn", text: "Interrupted." };
-    case "turn_limit":
-      return { tone: "warn", text: `Stopped: turn limit reached (${maxTurns} turns).` };
-    case "output_limit":
-      return { tone: "warn", text: "Stopped: reply reached output token limit." };
-    case "context_limit":
-      return {
-        tone: "warn",
-        text: "Stopped: conversation exceeded context window. Use /clear to reset.",
-      };
-    case "error":
-      switch (end.reason) {
-        case "provider":
-          return { tone: "error", text: `Provider error: ${message(end.cause)}` };
-        case "empty_reply":
-          return { tone: "error", text: "Model returned an empty reply." };
-        case "tool_crash":
-          return { tone: "error", text: `Tool crashed: ${message(end.cause)}` };
-        case "content_filter":
-          return { tone: "error", text: "Stopped by provider content filter." };
-      }
   }
 }
 

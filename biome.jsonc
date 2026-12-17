@@ -215,13 +215,10 @@
     // ── Architectural boundary: src/cli/tui ────────────────────────────────
     // TUI rendering and widgets must not couple to the agent loop, auth, exec,
     // or concrete providers. They render from AgentEvent and passive data types.
-    // Note: `interactive.ts` is temporarily exempted until `refactor/tui` moves
-    // `runAgent` orchestration up into the CLI session controller.
     {
       "includes": [
         "src/cli/tui/**/*.ts",
-        "!src/cli/tui/**/*.test.ts",
-        "!src/cli/tui/interactive.ts"
+        "!src/cli/tui/**/*.test.ts"
       ],
       "linter": {
         "rules": {

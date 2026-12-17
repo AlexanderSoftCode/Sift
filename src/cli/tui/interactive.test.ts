@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
 import { realpathSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -27,6 +28,9 @@ class FakeStdin implements InteractiveInput {
   rawMode = false;
   private readonly listeners = new Set<(chunk: string | Buffer) => void>();
 
+  get listenerCount() {
+    return this.listeners.size;
+  }
   setRawMode(mode: boolean) {
     this.rawMode = mode;
   }
@@ -114,6 +118,8 @@ function startSession(opts: SessionOptions) {
       return true;
     },
   };
+  const signals = new EventEmitter();
+  const out = new Output(new MemoryStream(), new MemoryStream());
   const done = runInteractive({
     session: new Session({
       workspace: new Workspace(dir),
@@ -123,10 +129,10 @@ function startSession(opts: SessionOptions) {
       ...(opts.contextFile ? { contextFile: opts.contextFile } : {}),
       date: "2026-12-07",
     }),
-    out: new Output(new MemoryStream(), new MemoryStream()),
+    out,
     stdout,
     stdin,
-    signals: { on() {}, off() {} },
+    signals,
     onResize(listener) {
       resizeListeners.add(listener);
       return () => resizeListeners.delete(listener);
@@ -138,6 +144,10 @@ function startSession(opts: SessionOptions) {
     stdin,
     raw,
     frames,
+    signals,
+    done,
+    resizeListeners,
+    out,
     resize(cols: number, rows: number) {
       screen.resize(cols, rows);
       for (const listener of resizeListeners) listener();
@@ -597,5 +607,38 @@ test("thinking only affects display and clear leaves earlier output visible", as
   expect(output).toContain("visible answer");
   expect(output).toContain("Conversation cleared.");
   expect(output).not.toContain("hidden reasoning");
+  await s.exit();
+});
+
+test("SIGTERM during streaming restores the terminal and removes listeners", async () => {
+  const provider = new ScriptedProvider([{ chunks: ["working"], hang: true }]);
+  const s = startSession({ cols: 100, rows: 20, provider });
+  await s.send("start");
+  await waitFor(s.screen, (rows) => rows.some((row) => row.includes("working")));
+  s.signals.emit("SIGTERM");
+  expect(await s.done).toBe(143);
+  expect(s.signals.eventNames()).toEqual([]);
+  expect(s.resizeListeners.size).toBe(0);
+  expect(s.stdin.listenerCount).toBe(0);
+  expect(s.stdin.rawMode).toBe(false);
+  expect(s.raw.at(-1)).toBe("\x1b[?2004l");
+});
+
+test("streamed progress and provider errors are scrubbed before rendering", async () => {
+  const secret = "private-test-value";
+  const provider = new ScriptedProvider([
+    { chunks: [`checking ${secret}`], error: new Error(`failed ${secret}\x1b[5J`) },
+    { chunks: ["recovered"], reply: text("recovered") },
+  ]);
+  const s = startSession({ cols: 100, rows: 20, provider });
+  s.out.redact(secret);
+  await s.ask("start");
+  await s.ask("retry");
+  const lines = (await s.screen.lines()).join("\n");
+  expect(lines).toContain("checking [redacted]");
+  expect(lines).toContain("Provider error: failed [redacted]");
+  expect(lines).toContain("recovered");
+  expect(s.raw.join("")).not.toContain(secret);
+  expect(s.raw.join("")).not.toContain("\x1b[5J");
   await s.exit();
 });
