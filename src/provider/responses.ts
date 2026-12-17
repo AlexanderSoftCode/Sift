@@ -2,6 +2,7 @@ import { z } from "zod";
 import { APIError } from "./errors";
 import {
   type OpenAICompatOptions,
+  replayOrigin,
   resolveTransport,
   type SSEParser,
   streamSSE,
@@ -65,7 +66,8 @@ export class ResponsesProvider implements Provider {
     const instructions = req.messages
       .flatMap((m) => (m.role === "system" ? [m.content] : []))
       .join("\n\n");
-    const input = req.messages.flatMap(toInputItems);
+    const origin = replayOrigin(this.opts, this.url);
+    const input = req.messages.flatMap((m) => toInputItems(m, origin));
 
     const body = JSON.stringify({
       model: this.opts.model,
@@ -89,13 +91,13 @@ export class ResponsesProvider implements Provider {
 
     yield* streamSSE(
       this.transport,
-      { url: this.url, body, createParser: createResponsesParser },
+      { url: this.url, origin, body, createParser: createResponsesParser },
       signal,
     );
   }
 }
 
-function toInputItems(message: Message): unknown[] {
+function toInputItems(message: Message, origin: string): unknown[] {
   switch (message.role) {
     case "system":
       return [];
@@ -108,7 +110,11 @@ function toInputItems(message: Message): unknown[] {
         { type: "function_call_output", call_id: message.tool_call_id, output: message.content },
       ];
     case "assistant": {
-      if (message.responsesItems !== undefined && message.responsesItems.length > 0) {
+      if (
+        message.origin === origin &&
+        message.responsesItems !== undefined &&
+        message.responsesItems.length > 0
+      ) {
         return message.responsesItems;
       }
       const items: unknown[] = [];

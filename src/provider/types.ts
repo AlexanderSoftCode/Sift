@@ -26,6 +26,8 @@ const User = z.object({ role: z.literal("user"), content: z.string() });
 const Assistant = z.object({
   role: z.literal("assistant"),
   content: z.string().nullable(),
+  // Local replay identity. Never serialize this field to a provider.
+  origin: z.string().optional(),
   reasoning_content: z.string().optional(),
   tool_calls: z.array(ToolCall).optional(),
   responsesItems: z.array(z.unknown()).optional(),

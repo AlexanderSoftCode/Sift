@@ -31,6 +31,11 @@ export interface TransportOptions {
 export interface OpenAICompatOptions extends TransportOptions {
   readonly baseUrl: string;
   readonly model: string;
+  readonly origin?: string;
+}
+
+export function replayOrigin(opts: OpenAICompatOptions, url: string): string {
+  return opts.origin ?? `${url}#${opts.model}`;
 }
 
 export interface SSEParser {
@@ -39,6 +44,7 @@ export interface SSEParser {
 }
 
 export interface StreamFormat {
+  readonly origin: string;
   readonly url: string;
   readonly body: string;
   readonly createParser: () => SSEParser;
@@ -130,11 +136,13 @@ export class OpenAICompatProvider implements Provider {
   }
 
   async *stream(req: ModelRequest, signal: AbortSignal): AsyncGenerator<ProviderEvent> {
+    const origin = replayOrigin(this.opts, this.url);
     const body = JSON.stringify({
       model: this.opts.model,
       messages: req.messages.map((m) => {
-        if (m.role !== "assistant" || m.responsesItems === undefined) return m;
-        const { responsesItems: _, ...rest } = m;
+        if (m.role !== "assistant") return m;
+        const { origin: source, responsesItems: _, ...rest } = m;
+        if (source !== origin) delete rest.reasoning_content;
         return rest;
       }),
       ...(req.tools.length > 0 ? { tools: req.tools } : {}),
@@ -143,7 +151,7 @@ export class OpenAICompatProvider implements Provider {
     });
     yield* streamSSE(
       this.transport,
-      { url: this.url, body, createParser: createChatCompletionsParser },
+      { url: this.url, origin, body, createParser: createChatCompletionsParser },
       signal,
     );
   }
@@ -260,7 +268,8 @@ async function* attempt(
   }
 
   if (signal.aborted) throw cancelled(signal);
-  yield parser.finish();
+  const done = parser.finish();
+  yield { ...done, message: { ...done.message, origin: format.origin } };
 }
 
 function cancelled(signal: AbortSignal): APIError {

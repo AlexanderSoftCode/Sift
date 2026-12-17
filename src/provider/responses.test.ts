@@ -12,6 +12,7 @@ import { MANAGE_USAGE_URL } from "./retry";
 import type { Message, ModelRequest, ProviderEvent, ToolDefinition } from "./types";
 
 const TOKEN = "eyJ-access-SECRET-0987654321";
+const ORIGIN = "https://api.test/v1/responses#gpt-test";
 const enc = new TextEncoder();
 
 type Part = string | "STALL";
@@ -342,6 +343,7 @@ describe("request body", () => {
       {
         role: "assistant",
         content: null,
+        origin: ORIGIN,
         reasoning_content: "ignored",
         tool_calls: [
           { id: "call_glob1", type: "function", function: { name: "glob", arguments: "{}" } },
@@ -414,7 +416,13 @@ describe("request body", () => {
     await run(provider, {
       messages: [
         { role: "user", content: "hi" },
-        { role: "assistant", content: "yo", responsesItems: [MSG_DONE] },
+        {
+          role: "assistant",
+          content: "yo",
+          origin: ORIGIN,
+          reasoning_content: "private",
+          responsesItems: [MSG_DONE],
+        },
       ],
       tools: [],
     });
@@ -433,7 +441,12 @@ describe("fixture replay", () => {
     expect(texts(events)).toEqual(["The repo", " has 3 files."]);
     expect(final(events)).toEqual({
       type: "done",
-      message: { role: "assistant", content: "The repo has 3 files.", responsesItems: [MSG_DONE] },
+      message: {
+        origin: ORIGIN,
+        role: "assistant",
+        content: "The repo has 3 files.",
+        responsesItems: [MSG_DONE],
+      },
       finishReason: "stop",
       usage: { inputTokens: 1200, outputTokens: 6, cacheReadTokens: 1024 },
     });
@@ -453,6 +466,7 @@ describe("fixture replay", () => {
     expect(final(events)).toEqual({
       type: "done",
       message: {
+        origin: ORIGIN,
         role: "assistant",
         content: null,
         reasoning_content: "**Plan**\n\nList the files.\n\nThen read the README.",
@@ -531,7 +545,7 @@ describe("events", () => {
     const { provider } = setup([sse([completed(null)])]);
     expect(final((await run(provider)).events)).toEqual({
       type: "done",
-      message: { role: "assistant", content: null },
+      message: { origin: ORIGIN, role: "assistant", content: null },
       finishReason: "stop",
       usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 },
     });
@@ -978,4 +992,30 @@ describe("with the agent loop", () => {
     expect(result.kind).toBe("context_limit");
     expect(calls).toHaveLength(1);
   });
+});
+
+test("switching models rebuilds portable history and switching back restores encrypted items", async () => {
+  const a = setup([sse([completed()])]);
+  const b = setup([sse([completed()])], { model: "other" });
+  const message: Message = {
+    role: "assistant",
+    origin: ORIGIN,
+    content: "checking",
+    responsesItems: [RS_DONE, FC1],
+    tool_calls: [
+      { id: FC1.call_id, type: "function", function: { name: FC1.name, arguments: FC1.arguments } },
+    ],
+  };
+  const portable = [
+    {
+      type: "message",
+      role: "assistant",
+      content: [{ type: "output_text", text: "checking", annotations: [] }],
+    },
+    { type: "function_call", call_id: FC1.call_id, name: FC1.name, arguments: FC1.arguments },
+  ];
+  await run(b.provider, { messages: [message], tools: [] });
+  expect(b.calls[0]?.body.input).toEqual(portable);
+  await run(a.provider, { messages: [message, { ...message, origin: undefined }], tools: [] });
+  expect(a.calls[0]?.body.input).toEqual([RS_DONE, FC1, ...portable]);
 });
