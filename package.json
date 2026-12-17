@@ -8,7 +8,7 @@
   },
   "scripts": {
     "fetch-rg": "bun scripts/fetch-rg.ts",
-    "lint": "biome lint --error-on-warnings src scripts && bun scripts/check-suppressions.ts",
+    "lint": "biome lint --error-on-warnings src scripts && bun scripts/check-suppressions.ts && bun scripts/check-home-paths.ts",
     "format:check": "biome format src scripts"
   },
   "private": true,
