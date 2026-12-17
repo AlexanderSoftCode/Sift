@@ -218,3 +218,12 @@ test("selection is session-local and provider changes preserve every prior input
   expect(b.requests[0]?.messages.slice(0, 4)).toEqual(a.requests[1]?.messages.slice());
   expect(b.requests[0]?.tools).toEqual(a.requests[0]?.tools);
 });
+
+test("direct model selection preserves same-model effort and reports a reset on an unknown model", async () => {
+  const session = start(() => new ScriptedProvider([]));
+  await session.select({ ...session.selection, effort: "high" });
+  session.setModel("a");
+  expect(session.selection.effort).toBe("high");
+  expect(session.setModel("b")).toBe("high");
+  expect(session.selection.effort).toBeUndefined();
+});

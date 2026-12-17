@@ -60,7 +60,9 @@ export class Session {
 
   setModel(model: string) {
     this.requireIdle();
-    this.commit({ provider: this.current.provider, model });
+    const previous = this.current;
+    this.commit(model === previous.model ? previous : { provider: previous.provider, model });
+    return this.current.effort === undefined ? previous.effort : undefined;
   }
   private commit(next: Selection) {
     this.provider = this.opts.providers.create(next);

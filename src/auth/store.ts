@@ -59,7 +59,8 @@ export function loadAuth(dir: string, options: StoreOptions = {}): AuthState | u
   const file = path.join(dir, AUTH_FILE);
   let fd: number;
   try {
-    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // A FIFO in place of auth.json must not block startup before the regular-file check.
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
     if (code === "ENOENT") return undefined;

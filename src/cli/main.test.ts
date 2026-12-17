@@ -80,7 +80,7 @@ afterEach(async () => {
 function spawn(prompt: string) {
   return Bun.spawn(["bun", MAIN, "-p", prompt, "--config", configFile], {
     cwd: root,
-    env: { ...process.env, SIFT_E2E_KEY: "sk-e2e" },
+    env: { ...process.env, XDG_CONFIG_HOME: base, SIFT_E2E_KEY: "sk-e2e" },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",

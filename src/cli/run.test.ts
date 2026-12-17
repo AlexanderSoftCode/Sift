@@ -87,7 +87,6 @@ async function cli(
   let settings: ProviderSettings | undefined;
   const code = await runCli({
     argv,
-    env: { SIFT_TEST_KEY: KEY },
     cwd: root,
     stdout,
     stderr,
@@ -101,6 +100,7 @@ async function cli(
     },
     rgPath: resolveRipgrep,
     ...extra,
+    env: { XDG_CONFIG_HOME: base, ...(extra.env ?? { SIFT_TEST_KEY: KEY }) },
   });
   return {
     code,

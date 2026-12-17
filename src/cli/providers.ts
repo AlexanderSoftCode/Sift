@@ -3,7 +3,7 @@ import path from "node:path";
 import { AuthClient } from "../auth/client";
 import { AuthError } from "../auth/errors";
 import { ChatGPTSession, claimPlanNotice } from "../auth/session";
-import { defaultAuthDir } from "../auth/store";
+import { defaultAuthDir, loadAuth } from "../auth/store";
 import { effortLevels } from "../provider/effort";
 import { APIError } from "../provider/errors";
 import { listModels, type ModelInfo } from "../provider/models";
@@ -59,6 +59,17 @@ export class ProviderSet {
       }
     }
     this.dir = defaultAuthDir(opts.env);
+    // Registration is independent of availability, including inside the auth directory.
+    try {
+      const tokens = loadAuth(this.dir)?.tokens;
+      if (tokens) {
+        opts.out.redact(tokens.access);
+        opts.out.redact(tokens.refresh);
+      }
+    } catch (err) {
+      // An unusable sign-in is reported only when checking ChatGPT.
+      if (!(err instanceof AuthError) && !isFileError(err)) throw err;
+    }
     this.chat = new ChatGPTSession({ dir: this.dir, client: opts.client ?? new AuthClient() });
   }
 
@@ -81,6 +92,8 @@ export class ProviderSet {
       this.opts.out.redact(this.chat.currentAccessToken());
     } catch (err) {
       if (err instanceof AuthError) throw new ConfigError(err.message, { cause: err });
+      if (isFileError(err))
+        throw new ConfigError(`cannot read ChatGPT sign-in: ${err.code}`, { cause: err });
       throw err;
     }
   }
@@ -137,10 +150,11 @@ export class ProviderSet {
     };
     if (this.opts.createProvider) return this.opts.createProvider(settings);
     return "provider" in settings
-      ? new ResponsesProvider({ ...settings, baseUrl: CHATGPT_BASE_URL })
+      ? new ResponsesProvider({ ...settings, baseUrl: CHATGPT_BASE_URL, fetch: this.opts.fetch })
       : new OpenAICompatProvider({
           baseUrl: settings.baseUrl,
           model: settings.model,
+          fetch: this.opts.fetch,
           effort: settings.effort,
           getApiKey: () => settings.apiKey,
         });
@@ -155,6 +169,10 @@ export class ProviderSet {
     const models = await listModels({ ...opts, fetch: this.opts.fetch }, signal);
     return models.map((model) => ({ ...model, efforts: effortLevels(model, opts.baseUrl) }));
   }
+}
+
+function isFileError(err: unknown): err is NodeJS.ErrnoException {
+  return err instanceof Error && "code" in err && typeof err.code === "string" && "syscall" in err;
 }
 
 function contains(root: string, dir: string): boolean {

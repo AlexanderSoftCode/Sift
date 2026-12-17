@@ -306,8 +306,11 @@ describe("ChatGPT mode", () => {
     const r = await cli(["-p", "x", "--config", configFile], {
       cwd: base,
       env: { XDG_CONFIG_HOME: xdg, K: "sk-0123456789" },
+      createProvider: () => new ScriptedProvider([{ reply: text(`${TOKEN} refresh-0`) }]),
     });
     expect(r.code).toBe(0);
+    expect(r.stdout).toBe("[redacted] [redacted]\n");
+    expect(loadAuth(authDir)?.noticeShown).toBe(false);
   });
 });
 
@@ -476,4 +479,27 @@ test("availability and discovery leave the plan notice for the first activation"
   expect(loadAuth(authDir)?.noticeShown).toBe(false);
   expect(await providers.activate("chatgpt")).toBe(PLAN_NOTICE);
   expect(await providers.activate("chatgpt")).toBeUndefined();
+});
+
+test("an inaccessible auth path only disables ChatGPT", () => {
+  // A file in place of a parent reliably produces ENOTDIR even as root.
+  writeFileSync(xdg, "blocked");
+  const set = new ProviderSet(
+    {
+      provider: "example",
+      model: "m",
+      contextFile: true,
+      providers: { example: { apiKeyEnv: "K", baseUrl: "https://example.test" } },
+    },
+    {
+      configPath: configFile,
+      root,
+      env: { XDG_CONFIG_HOME: xdg, K: "test-credential" },
+      out: new Output(new MemoryStream(), new MemoryStream()),
+    },
+  );
+  expect(set.list()).toEqual([
+    { name: "example", ready: true },
+    { name: "chatgpt", ready: false, reason: expect.stringContaining("ENOTDIR") },
+  ]);
 });

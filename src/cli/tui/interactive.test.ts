@@ -632,7 +632,10 @@ test("SIGTERM during streaming restores the terminal and removes listeners", asy
 test("streamed progress and provider errors are scrubbed before rendering", async () => {
   const secret = "private-test-value";
   const provider = new ScriptedProvider([
-    { chunks: ["checking private-", "test-value"], error: new Error(`failed ${secret}\x1b[5J`) },
+    {
+      chunks: ["checking private-", "test-value", " private-\x07test-value"],
+      error: new Error(`failed ${secret}\x1b[5J`),
+    },
     { chunks: ["recovered"], reply: text("recovered") },
   ]);
   const s = startSession({ cols: 100, rows: 20, provider });
@@ -640,7 +643,7 @@ test("streamed progress and provider errors are scrubbed before rendering", asyn
   await s.ask("start");
   await s.ask("retry");
   const lines = (await s.screen.lines()).join("\n");
-  expect(lines).toContain("checking [redacted]");
+  expect(lines).toContain("checking [redacted] [redacted]");
   expect(lines).toContain("Provider error: failed [redacted]");
   expect(lines).toContain("recovered");
   expect(s.raw.join("")).not.toContain(secret);

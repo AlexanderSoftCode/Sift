@@ -56,7 +56,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
   const transcript = new Transcript(session.workspaceRoot);
   const branch = await detectGitBranch(session.workspaceRoot);
   const workspaceLabel = formatWorkspacePath(session.workspaceRoot);
-  const clean = (text: string) => sanitizeText(opts.out.scrub(text));
+  const clean = (text: string) => opts.out.scrub(sanitizeText(text));
 
   let showThinking = true;
   let editor: EditorState = createEditorState();
@@ -225,8 +225,10 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
           });
         } else {
           try {
-            session.setModel(arg);
+            const cleared = session.setModel(arg);
             notice("ok", `Switched model to ${clean(session.model)}`);
+            if (cleared)
+              notice("info", `Cleared effort ${clean(cleared)}. Using the model default.`);
           } catch (err) {
             notice("error", clean(err instanceof Error ? err.message : String(err)));
           }
