@@ -68,16 +68,20 @@ export class Session {
     this.provider = this.opts.providers.create(next);
     this.current = next;
   }
-  async select(next: Selection) {
+  async select(next: Selection, save?: () => Promise<void>) {
     this.requireIdle();
-    if (next.provider === this.current.provider) {
+    if (!save && next.provider === this.current.provider) {
       this.commit(next);
       return;
     }
     this.switching = true;
     try {
       const provider = this.opts.providers.create(next);
-      const notice = await this.opts.providers.activate(next.provider);
+      const notice =
+        next.provider === this.current.provider
+          ? undefined
+          : await this.opts.providers.activate(next.provider);
+      await save?.();
       this.current = next;
       this.provider = provider;
       return notice;

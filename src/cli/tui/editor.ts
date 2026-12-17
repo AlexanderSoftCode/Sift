@@ -23,6 +23,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: "help", description: "Show available commands and keyboard shortcuts" },
   { name: "clear", description: "Clear conversation history and start fresh" },
   { name: "model", argHint: "<name>", description: "Show or switch the active model" },
+  { name: "effort", argHint: "[level]", description: "Set reasoning effort" },
   { name: "thinking", description: "Toggle dimmed reasoning token display" },
   { name: "usage", description: "Show cumulative token and prompt-cache stats" },
   { name: "context", description: "Show workspace path, git branch, and context file" },

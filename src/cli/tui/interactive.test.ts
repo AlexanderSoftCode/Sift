@@ -12,6 +12,7 @@ import { createRegistry, type ToolRegistry } from "../../tools/registry";
 import { resolveRipgrep } from "../../tools/ripgrep";
 import { Workspace } from "../../tools/workspace";
 import type { ContextFile } from "../context";
+import { Defaults } from "../defaults";
 import { Output } from "../output";
 import { Session } from "../session";
 import { MemoryStream } from "../test_streams";
@@ -122,6 +123,7 @@ function startSession(opts: SessionOptions) {
   const signals = new EventEmitter();
   const out = new Output(new MemoryStream(), new MemoryStream());
   const done = runInteractive({
+    defaults: new Defaults(path.join(dir, "config.json"), { provider: "test", model: MODEL }),
     source: opts.source,
     session: new Session({
       workspace: new Workspace(dir),
@@ -732,3 +734,59 @@ for (const cols of [60, 100])
     await see("Switched model to fla");
     await s.exit();
   });
+
+test("plan and API defaults stay distinct, a failed save keeps the picker open", async () => {
+  const s = startSession({
+    cols: 100,
+    rows: 30,
+    provider: new ScriptedProvider([]),
+    source: {
+      list: () => [
+        { name: "test", ready: true },
+        { name: "chatgpt", ready: true },
+      ],
+      metadata: (_, id) => ({ id }),
+      listModels: async () => [
+        { id: MODEL, efforts: ["high"], descriptions: { high: "More reasoning" } },
+      ],
+    },
+  });
+  const see = (text: string) => waitFor(s.screen, (lines) => lines.join("\n").includes(text));
+  await see("❯");
+  s.stdin.send("/model\r");
+  await see("ChatGPT · Plan");
+  s.stdin.send("\x1b[B\x13");
+  await see("Saved model default");
+  s.stdin.send("/effort\r");
+  await see("More reasoning");
+  s.stdin.send("\x1b[B\x13");
+  await see("Saved effort default");
+  const file = path.join(dir, "defaults.json");
+  expect((await Bun.file(file).json()).configs["config.json"]).toEqual({
+    selection: { provider: "chatgpt", model: MODEL },
+    efforts: { chatgpt: { [MODEL]: "high" } },
+  });
+  s.stdin.send("/model\r");
+  await see("→ ✓ test-model · default");
+  await writeFile(file, "broken");
+  s.stdin.send("\x1b[A\x13");
+  await see("Cannot read valid defaults");
+  expect(await Bun.file(file).text()).toBe("broken");
+  expect((await s.screen.visible()).join("\n")).toContain("Select a model");
+  s.stdin.send("\r");
+  await see("API charges may apply");
+  await s.exit();
+});
+
+test("typing an unknown effort selects the typed level on Enter and default clears it", async () => {
+  const s = startSession({ cols: 100, rows: 20, provider: new ScriptedProvider([]) });
+  const see = (text: string) => waitFor(s.screen, (lines) => lines.join("\n").includes(text), 700);
+  await see("❯");
+  s.stdin.send("/effort\r");
+  await see("Supported effort levels are unknown");
+  s.stdin.send("custom\r");
+  await see("Reasoning effort: custom");
+  s.stdin.send("/effort default\r");
+  await see("Reasoning effort: default");
+  await s.exit();
+});

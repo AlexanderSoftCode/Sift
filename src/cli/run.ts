@@ -14,6 +14,7 @@ import { Workspace } from "../tools/workspace";
 import { type CommonOptions, HELP, parseCliArgs, UsageError } from "./args";
 import { ConfigError, defaultConfigPath, loadConfig } from "./config";
 import { buildContextMessage, loadContextFile, localDate } from "./context";
+import { Defaults } from "./defaults";
 import { type CancelSignal, EXIT, exitCodeFor, SIGNAL_NUMBERS, type SignalSource } from "./exit";
 import { Output, type OutputStream, Renderer } from "./output";
 import { SYSTEM_PROMPT } from "./prompt";
@@ -87,6 +88,7 @@ export async function runCli(opts: CliOptions): Promise<number> {
     };
     return await launch({
       source: common.providers,
+      defaults: common.defaults,
       session: new Session({
         workspace: common.ws,
         registry: common.registry,
@@ -192,7 +194,7 @@ async function prepareCommon(
   configPath: string,
   opts: CliOptions,
   out: Output,
-  logWarnings: boolean,
+  oneShot: boolean,
 ) {
   const { config, warnings: configWarnings } = await loadConfig(configPath);
   const ws = new Workspace(opts.cwd);
@@ -204,16 +206,31 @@ async function prepareCommon(
     client: opts.auth?.client,
     createProvider: opts.createProvider,
   });
-  const initial = { provider: config.provider, model: args.model ?? config.model };
   const warnings = [...configWarnings];
-  if (logWarnings) {
+  const fallback = { provider: config.provider, model: config.model };
+  const defaults = oneShot ? undefined : new Defaults(configPath, fallback);
+  await defaults?.load(warnings);
+  const selected = defaults?.model ?? fallback;
+  const initial = {
+    provider: selected.provider,
+    model: args.model ?? selected.model,
+    effort: undefined as string | undefined,
+  };
+  const saved = defaults?.effort(initial);
+  if (saved) {
+    const levels = providers.metadata(initial.provider, initial.model).efforts;
+    if (levels && !levels.includes(saved))
+      warnings.push(`Ignoring unsupported saved effort ${saved} for ${initial.model}`);
+    else initial.effort = saved;
+  }
+  if (oneShot) {
     for (const warning of configWarnings) out.info(`sift: warning: ${warning}`);
   }
 
   const rgPath = (opts.rgPath ?? resolveRipgrep)();
   const notice = await providers.activate(initial.provider);
   if (notice) {
-    if (logWarnings) out.info(`sift: ${notice}`);
+    if (oneShot) out.info(`sift: ${notice}`);
     else warnings.push(notice);
   }
 
@@ -222,7 +239,7 @@ async function prepareCommon(
       ? undefined
       : await loadContextFile(ws, (message) => {
           warnings.push(message);
-          if (logWarnings) out.info(`sift: warning: ${message}`);
+          if (oneShot) out.info(`sift: warning: ${message}`);
         });
   const date = args.date ?? localDate((opts.now ?? (() => new Date()))());
   const registry = createRegistry(
@@ -233,7 +250,7 @@ async function prepareCommon(
     }),
   );
 
-  return { ws, contextFile, date, initial, providers, registry, warnings };
+  return { ws, contextFile, date, initial, providers, registry, warnings, defaults };
 }
 
 async function reportLoginProvider(file: string, out: Output): Promise<void> {

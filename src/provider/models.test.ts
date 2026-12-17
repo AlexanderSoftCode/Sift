@@ -48,7 +48,15 @@ test("plan discovery keeps listed slugs and extracts level objects", async () =>
         },
       ],
     }),
-  ).toEqual([{ id: "a", name: "A", efforts: ["low", "high"], defaultEffort: "low" }]);
+  ).toEqual([
+    {
+      id: "a",
+      name: "A",
+      efforts: ["low", "high"],
+      defaultEffort: "low",
+      descriptions: { low: "Fast" },
+    },
+  ]);
 });
 test.each([
   [401, "auth"],

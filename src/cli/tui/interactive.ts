@@ -2,6 +2,7 @@ import os from "node:os";
 import path from "node:path";
 import { type CancelSignal, EXIT, SIGNAL_NUMBERS, type SignalSource } from "../exit";
 import type { Output } from "../output";
+import type { Defaults } from "../defaults";
 import type { ProviderSet } from "../providers";
 import { SelectionMenu } from "./selection";
 import type { Session } from "../session";
@@ -44,6 +45,7 @@ export interface InteractiveInput {
 }
 
 export interface InteractiveOptions {
+  readonly defaults?: Defaults;
   readonly source?: Pick<ProviderSet, "list" | "listModels" | "metadata">;
   readonly session: Session;
   readonly out: Output;
@@ -110,7 +112,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
     frameTimer = setTimeout(flush, Math.max(0, FRAME_MS - (Date.now() - lastFrameAt)));
   };
 
-  const menu = new SelectionMenu(session, opts.source, clean, notice, flush);
+  const menu = new SelectionMenu(session, opts.source, clean, notice, flush, opts.defaults);
   const finish = (code: number) => {
     if (exited) return;
     exited = true;
@@ -121,7 +123,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
 
   transcript.push({
     kind: "banner",
-    model: session.model,
+    model: clean(session.model),
     workspaceLabel,
     workspaceAbs: session.workspaceRoot,
     ...(branch ? { branch } : {}),
@@ -224,6 +226,10 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
       case "model":
         if (!arg) menu.show();
         else void menu.select({ provider: session.selection.provider, model: arg });
+        break;
+      case "effort":
+        if (!arg) menu.show("effort");
+        else void menu.setEffort(arg);
         break;
       case "thinking":
         showThinking = !showThinking;
