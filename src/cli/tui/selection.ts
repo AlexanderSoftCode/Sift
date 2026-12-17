@@ -141,7 +141,6 @@ export class SelectionMenu {
           continue;
         if (![m.id, m.name, provider].some((s) => s?.toLowerCase().includes(query.toLowerCase())))
           continue;
-        const name = m.name && m.name !== m.id ? ` (${m.name})` : "";
         const size = m.contextWindow ? `  ${formatTokens(m.contextWindow)}` : "";
         rows.push({
           id: identity(value),
@@ -152,7 +151,6 @@ export class SelectionMenu {
               (this.defaults && identity(this.defaults.model) === identity(value)
                 ? " · default"
                 : "") +
-              name +
               size,
           ),
           value,

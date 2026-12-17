@@ -695,7 +695,8 @@ test("a failed direct model change reports the error and keeps the session usabl
 
 for (const cols of [60, 100])
   test(`model picker discovery, filtering and resize at ${cols} columns`, async () => {
-    const pending = Promise.withResolvers<{ id: string }[]>();
+    const pending =
+      Promise.withResolvers<{ id: string; name?: string; contextWindow?: number }[]>();
     let signal: AbortSignal | undefined;
     const s = startSession({
       cols,
@@ -723,15 +724,19 @@ for (const cols of [60, 100])
     await see("Ask anything");
     expect(signal?.aborted).toBe(true);
     s.stdin.send("/model\r");
-    pending.resolve([{ id: "flash" }, { id: "pro" }]);
+    pending.resolve([
+      { id: "flash", name: "DeepSeek V4.1 Flash", contextWindow: 128000 },
+      { id: "pro" },
+    ]);
     await see("flash");
-    s.stdin.send("fla");
-    await see('Use "fla" with test');
+    s.stdin.send("v4.1");
+    await see('Use "v4.1" with test');
+    expect((await s.screen.visible()).join("\n")).toContain("→   flash  128.0k");
     s.resize(cols === 60 ? 100 : 60, 30);
     await Bun.sleep(65);
     expect((await s.screen.visible()).join("\n")).not.toContain("    pro");
     s.stdin.send("\x1b[B\r");
-    await see("Switched model to fla");
+    await see("Switched model to v4.1");
     await s.exit();
   });
 
