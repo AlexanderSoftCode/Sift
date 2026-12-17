@@ -13,7 +13,7 @@ import {
 
 const META: FooterMeta = {
   workspaceLabel: "~/projects/Sift",
-  workspaceAbs: "/home/saro/projects/Sift",
+  workspaceAbs: "/home/user/projects/Sift",
   branch: "main",
   model: "deepseek-reasoner",
   showThinking: true,

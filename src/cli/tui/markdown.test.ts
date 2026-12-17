@@ -14,10 +14,10 @@ describe("renderMarkdown", () => {
 
   test("renders relative markdown links as clickable OSC 8 file:// hyperlinks", () => {
     const out = renderMarkdown("See [loop.ts](src/agent/loop.ts#L42).", {
-      workspaceRoot: "/home/saro/projects/Sift",
+      workspaceRoot: "/home/user/projects/Sift",
       cols: 80,
     });
-    expect(out).toContain("\x1b]8;;file:///home/saro/projects/Sift/src/agent/loop.ts\x07");
+    expect(out).toContain("\x1b]8;;file:///home/user/projects/Sift/src/agent/loop.ts\x07");
     expect(Bun.stripANSI(out)).toContain("loop.ts:42");
   });
 
