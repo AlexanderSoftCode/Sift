@@ -4,7 +4,7 @@ import { AuthClient } from "../auth/client";
 import { AuthError } from "../auth/errors";
 import { ChatGPTSession, claimPlanNotice } from "../auth/session";
 import { defaultAuthDir, loadAuth } from "../auth/store";
-import { effortLevels } from "../provider/effort";
+import { bundled, effortLevels } from "../provider/effort";
 import { APIError } from "../provider/errors";
 import { listModels, type ModelInfo } from "../provider/models";
 import { type FetchLike, OpenAICompatProvider } from "../provider/openai";
@@ -160,6 +160,11 @@ export class ProviderSet {
         });
   }
 
+  metadata(provider: string, id: string): ModelInfo {
+    const url =
+      provider === "chatgpt" ? CHATGPT_BASE_URL : this.config.providers[provider]?.baseUrl;
+    return { id, ...(url ? bundled(id, url) : {}) };
+  }
   async listModels(provider: string, signal: AbortSignal): Promise<readonly ModelInfo[]> {
     const settings = this.credentials(provider);
     const opts =
@@ -167,7 +172,11 @@ export class ProviderSet {
         ? { baseUrl: CHATGPT_BASE_URL, getApiKey: settings.getApiKey }
         : { baseUrl: settings.baseUrl, getApiKey: () => settings.apiKey };
     const models = await listModels({ ...opts, fetch: this.opts.fetch }, signal);
-    return models.map((model) => ({ ...model, efforts: effortLevels(model, opts.baseUrl) }));
+    return models.map((model) => ({
+      ...model,
+      contextWindow: model.contextWindow ?? bundled(model.id, opts.baseUrl)?.contextWindow,
+      efforts: effortLevels(model, opts.baseUrl),
+    }));
   }
 }
 
@@ -186,3 +195,5 @@ function contains(root: string, dir: string): boolean {
   const rel = path.relative(real(root), real(dir));
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
+
+export type { ModelInfo };

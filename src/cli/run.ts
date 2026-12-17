@@ -86,6 +86,7 @@ export async function runCli(opts: CliOptions): Promise<number> {
       off?: (event: string, fn: () => void) => unknown;
     };
     return await launch({
+      source: common.providers,
       session: new Session({
         workspace: common.ws,
         registry: common.registry,

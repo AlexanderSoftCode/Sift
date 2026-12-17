@@ -15,7 +15,7 @@ import type { ContextFile } from "../context";
 import { Output } from "../output";
 import { Session } from "../session";
 import { MemoryStream } from "../test_streams";
-import { type InteractiveInput, runInteractive } from "./interactive";
+import { type InteractiveInput, type InteractiveOptions, runInteractive } from "./interactive";
 import { renderMarkdown } from "./markdown";
 import { TestScreen } from "./test_screen";
 
@@ -88,6 +88,7 @@ class PacedProvider implements Provider {
 }
 
 interface SessionOptions {
+  source?: InteractiveOptions["source"];
   readonly cols: number;
   readonly rows: number;
   readonly provider: Provider;
@@ -121,6 +122,7 @@ function startSession(opts: SessionOptions) {
   const signals = new EventEmitter();
   const out = new Output(new MemoryStream(), new MemoryStream());
   const done = runInteractive({
+    source: opts.source,
     session: new Session({
       workspace: new Workspace(dir),
       registry: opts.registry ?? createRegistry([]),
@@ -688,3 +690,45 @@ test("a failed direct model change reports the error and keeps the session usabl
   expect(provider.requests).toHaveLength(1);
   await s.exit();
 });
+
+for (const cols of [60, 100])
+  test(`model picker discovery, filtering and resize at ${cols} columns`, async () => {
+    const pending = Promise.withResolvers<{ id: string }[]>();
+    let signal: AbortSignal | undefined;
+    const s = startSession({
+      cols,
+      rows: 30,
+      provider: new ScriptedProvider([]),
+      source: {
+        list: () => [
+          { name: "test", ready: true },
+          { name: "chatgpt", ready: true },
+        ],
+        metadata: (_, id) => ({ id }),
+        listModels: async (name, cancel) => {
+          if (name === "chatgpt") throw Error("offline");
+          signal = cancel;
+          return pending.promise;
+        },
+      },
+    });
+    const see = (text: string) => waitFor(s.screen, (lines) => lines.join("\n").includes(text));
+    await see("❯");
+    s.stdin.send("/model\r");
+    await see("Loading models");
+    await see("chatgpt: offline");
+    s.stdin.send("\x1b");
+    await see("Ask anything");
+    expect(signal?.aborted).toBe(true);
+    s.stdin.send("/model\r");
+    pending.resolve([{ id: "flash" }, { id: "pro" }]);
+    await see("flash");
+    s.stdin.send("fla");
+    await see('Use "fla" with test');
+    s.resize(cols === 60 ? 100 : 60, 30);
+    await Bun.sleep(65);
+    expect((await s.screen.visible()).join("\n")).not.toContain("    pro");
+    s.stdin.send("\x1b[B\r");
+    await see("Switched model to fla");
+    await s.exit();
+  });

@@ -92,8 +92,10 @@ test("cancel while credentials are pending skips fetch", async () => {
 });
 test("only exact host and model matches use bundled fallback levels", () => {
   for (const [host, models] of Object.entries(catalog)) {
-    for (const [id, levels] of Object.entries(models)) {
-      expect(effortLevels({ id }, `https://${host}/v1`)).toEqual(levels);
+    for (const [id, metadata] of Object.entries(models)) {
+      expect(effortLevels({ id }, `https://${host}/v1`)).toEqual(
+        "efforts" in metadata ? metadata.efforts : undefined,
+      );
       expect(effortLevels({ id }, baseUrl)).toBeUndefined();
       expect(effortLevels({ id, efforts: ["custom"] }, `https://${host}/v1`)).toEqual(["custom"]);
     }

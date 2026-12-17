@@ -2,6 +2,8 @@ import os from "node:os";
 import path from "node:path";
 import { type CancelSignal, EXIT, SIGNAL_NUMBERS, type SignalSource } from "../exit";
 import type { Output } from "../output";
+import type { ProviderSet } from "../providers";
+import { SelectionMenu } from "./selection";
 import type { Session } from "../session";
 import {
   createEditorState,
@@ -13,6 +15,7 @@ import {
   parseKeys,
   reduceEditor,
   renderPromptArea,
+  renderFooter,
   SLASH_COMMANDS,
 } from "./editor";
 import { sanitizeText } from "./markdown";
@@ -41,6 +44,7 @@ export interface InteractiveInput {
 }
 
 export interface InteractiveOptions {
+  readonly source?: Pick<ProviderSet, "list" | "listModels" | "metadata">;
   readonly session: Session;
   readonly out: Output;
   readonly stdout: TerminalOutput;
@@ -87,7 +91,8 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
       const elapsed = ansi.muted(formatElapsed(Date.now() - busy.startedAt));
       lines.push(`  ${spin} ${ansi.bright(busy.status)}  ${elapsed}`, "");
     }
-    lines.push(...renderPromptArea(editor, footerMeta(), cols).lines);
+    if (menu.open) lines.push(...menu.render(cols), ...renderFooter(footerMeta(), cols));
+    else lines.push(...renderPromptArea(editor, footerMeta(), cols).lines);
     return lines;
   };
 
@@ -105,9 +110,11 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
     frameTimer = setTimeout(flush, Math.max(0, FRAME_MS - (Date.now() - lastFrameAt)));
   };
 
+  const menu = new SelectionMenu(session, opts.source, clean, notice, flush);
   const finish = (code: number) => {
     if (exited) return;
     exited = true;
+    menu.close();
     session.cancel();
     exitResolve?.(code);
   };
@@ -215,24 +222,8 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
         notice("ok", "Conversation cleared.");
         break;
       case "model":
-        if (arg === "") {
-          transcript.push({
-            kind: "block",
-            lines: [
-              `${ansi.muted("Active model:")} ${ansi.accentBold(session.model)}`,
-              `${ansi.muted("Switch with")} ${ansi.inlineCode("/model <name>")}`,
-            ],
-          });
-        } else {
-          try {
-            const cleared = session.setModel(arg);
-            notice("ok", `Switched model to ${clean(session.model)}`);
-            if (cleared)
-              notice("info", `Cleared effort ${clean(cleared)}. Using the model default.`);
-          } catch (err) {
-            notice("error", clean(err instanceof Error ? err.message : String(err)));
-          }
-        }
+        if (!arg) menu.show();
+        else void menu.select({ provider: session.selection.provider, model: arg });
         break;
       case "thinking":
         showThinking = !showThinking;
@@ -286,6 +277,10 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
 
   const handleKey = (key: KeyEvent) => {
     if (exited) return;
+    if (menu.open) {
+      menu.key(key);
+      return;
+    }
     if (busy) {
       if (key.kind === "ctrl_c" || key.kind === "escape") {
         session.cancel();
