@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { realpathSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -169,4 +169,33 @@ describe("sift -p end to end", () => {
     expect(code).toBe(0);
     expect(stderr).toBe("");
   });
+});
+
+describe.skipIf(process.platform === "win32")("installed sift executable", () => {
+  for (const [file, contents] of Object.entries({
+    "bunfig.toml": 'preload = ["./marker.ts"]',
+    "tsconfig.json": JSON.stringify({ compilerOptions: { paths: { "*": ["./marker.ts"] } } }),
+    ".env": "XDG_CONFIG_HOME=/untrusted",
+  })) {
+    test(`ignores ${file} in the working directory`, async () => {
+      const bin = path.join(base, "sift");
+      await symlink(MAIN, bin);
+      await writeFile(path.join(root, file), contents);
+      await writeFile(path.join(root, "marker.ts"), 'await Bun.write("ran", "yes")');
+      const home = path.join(base, "home");
+      await mkdir(path.join(home, ".config", "sift"), { recursive: true });
+      await symlink(configFile, path.join(home, ".config", "sift", "config.json"));
+      replies = [{ text: "ok" }];
+      const proc = Bun.spawn([bin, "-p", "two words"], {
+        cwd: root,
+        env: { PATH: process.env.PATH, HOME: home, SIFT_E2E_KEY: "sk-e2e" },
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(await proc.exited).toBe(0);
+      expect(await Bun.file(path.join(root, "ran")).exists()).toBe(false);
+      expect(await new Response(proc.stdout).text()).toBe("ok\n");
+    });
+  }
 });
