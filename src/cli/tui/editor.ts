@@ -44,6 +44,7 @@ export type KeyEvent =
   | { readonly kind: "end" }
   | { readonly kind: "escape" }
   | { readonly kind: "ctrl_c" }
+  | { readonly kind: "ctrl_s" }
   | { readonly kind: "ctrl_d" }
   | { readonly kind: "ctrl_k" }
   | { readonly kind: "ctrl_l" }
@@ -136,6 +137,11 @@ export function parseKeys(chunk: string, paste: PasteState): KeyEvent[] {
     }
     if (code === 0x01) {
       keys.push({ kind: "home" });
+      i++;
+      continue;
+    }
+    if (code === 0x13) {
+      keys.push({ kind: "ctrl_s" });
       i++;
       continue;
     }
@@ -298,6 +304,8 @@ export function reduceEditor(
     key.kind === "ctrl_c" ? {} : { pendingExit: false, hint: undefined };
 
   switch (key.kind) {
+    case "ctrl_s":
+      return { state, action: { type: "none" } };
     case "text":
     case "paste": {
       const inserted = key.kind === "paste" ? key.text.replace(/\r?\n|\r/g, " ") : key.text;
