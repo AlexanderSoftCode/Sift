@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 const hosts = { openai: "api.openai.com", deepseek: "api.deepseek.com" };
+const nonChat = /^(text-embedding-|tts-|dall-e-|whisper-|gpt-image-|omni-moderation-)/;
 const model = z.object({
   limit: z.object({ context: z.number().int().positive() }).optional().catch(undefined),
   reasoning_options: z
@@ -24,6 +25,7 @@ export async function updateModels(raw: unknown, output: string) {
     const entries: [string, Metadata][] = [];
     const models = data[name].models;
     for (const id of Object.keys(models).sort()) {
+      if (nonChat.test(id)) continue;
       const effort = models[id]?.reasoning_options?.find((option) => option.type === "effort");
       const contextWindow = models[id]?.limit?.context;
       if (effort || contextWindow)

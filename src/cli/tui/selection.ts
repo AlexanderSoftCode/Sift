@@ -91,65 +91,67 @@ export class SelectionMenu {
       this.source?.metadata(provider, model) ?? { id: model }
     );
   }
-  private view(): Picker & { rows: Row[] } {
+  private view(): Picker<Row> {
     const current = this.session.selection;
     const query = this.cursor.query.trim();
-    const rows: Row[] = [];
     const notes: string[] = [];
     if (this.loading.size) notes.push("Loading models…");
     for (const [name, error] of this.errors)
       notes.push(this.clean(`${name}: ${error}${this.cache.has(name) ? " (cached list)" : ""}`));
     if (this.error) notes.unshift(this.clean(this.error));
-    if (this.mode === "effort") {
-      const info = this.info(current);
-      const saved = this.defaults?.effort(current);
-      const levels = info.efforts ?? [];
-      const options = ["default", ...levels];
-      if (!info.efforts) {
-        if (!this.loading.size) notes.push("Supported effort levels are unknown.");
-        for (const level of [current.effort, saved, query]) {
-          if (level && !options.includes(level)) options.push(level);
-        }
+    return this.mode === "effort"
+      ? this.effortView(current, query, notes)
+      : this.modelView(current, query, notes);
+  }
+  private effortView(current: Selection, query: string, notes: string[]): Picker<Row> {
+    const rows: Row[] = [];
+    const info = this.info(current);
+    const saved = this.defaults?.effort(current);
+    const options = ["default", ...(info.efforts ?? [])];
+    if (!info.efforts) {
+      if (!this.loading.size) notes.push("Supported effort levels are unknown.");
+      for (const level of [current.effort, saved, query]) {
+        if (level && !options.includes(level)) options.push(level);
       }
-      for (const level of options) {
-        const label =
-          level === "default"
-            ? info.defaultEffort
-              ? `Model default (${info.defaultEffort})`
-              : "Model default"
-            : info.descriptions?.[level];
-        const detail = typeof label === "string" ? `  ${label}` : "";
-        rows.push({
-          id: level,
-          current: level === (current.effort ?? "default"),
-          label: this.clean(`${level}${level === saved ? " · default" : ""}${detail}`),
-          value: { ...current, effort: level === "default" ? undefined : level },
-        });
-      }
-      return {
-        title: this.clean(`Select reasoning effort · ${current.model}`),
-        filter: !info.efforts,
-        rows,
-        notes,
-        save: !!this.defaults,
-      };
     }
+    for (const level of options) {
+      const label =
+        level === "default"
+          ? info.defaultEffort
+            ? `Model default (${info.defaultEffort})`
+            : "Model default"
+          : info.descriptions?.[level];
+      const detail = typeof label === "string" ? `  ${label}` : "";
+      rows.push({
+        id: level,
+        current: level === (current.effort ?? "default"),
+        label: this.clean(`${level}${level === saved ? " · default" : ""}${detail}`),
+        value: { ...current, effort: level === "default" ? undefined : level },
+      });
+    }
+    return {
+      title: this.clean(`Select reasoning effort · ${current.model}`),
+      filter: !info.efforts,
+      rows,
+      notes,
+      save: !!this.defaults,
+    };
+  }
+  private modelView(current: Selection, query: string, notes: string[]): Picker<Row> {
+    const rows: Row[] = [];
+    const filter = query.toLowerCase();
     for (const provider of this.names) {
       const models = [...(this.cache.get(provider) ?? [])];
       if (provider === current.provider && !models.some((m) => m.id === current.model))
         models.unshift(this.info(current));
       const group = provider === "chatgpt" ? "ChatGPT · Plan" : `${provider} · API key`;
+      const seen = new Set<string>();
       for (const m of models) {
+        if (seen.has(m.id)) continue;
+        seen.add(m.id);
         const value = { provider, model: m.id };
         const active = identity(value) === identity(current);
-        if (
-          !active &&
-          /^(text-embedding-|tts-|dall-e-|whisper-|gpt-image-|omni-moderation-)/.test(m.id)
-        )
-          continue;
-        if (![m.id, m.name, provider].some((s) => s?.toLowerCase().includes(query.toLowerCase())))
-          continue;
-        const size = contextSize(m);
+        if (![m.id, m.name, provider].some((s) => s?.toLowerCase().includes(filter))) continue;
         rows.push({
           id: identity(value),
           group,
@@ -159,13 +161,17 @@ export class SelectionMenu {
               (this.defaults && identity(this.defaults.model) === identity(value)
                 ? " · default"
                 : "") +
-              size,
+              contextSize(m),
           ),
           value,
         });
       }
     }
-    if (query && !rows.some((r) => r.value.model === query)) {
+    if (
+      query &&
+      this.names.includes(current.provider) &&
+      !rows.some((r) => r.value.model === query)
+    ) {
       const value = { provider: current.provider, model: query };
       rows.push({
         id: identity(value),
@@ -185,16 +191,17 @@ export class SelectionMenu {
   key(key: KeyEvent) {
     if (this.applying) return;
     const result = reducePicker(this.cursor, this.view(), key);
+    if (result === this.cursor) return;
     if (result === "cancel") this.close();
     else if ("choice" in result) {
-      const value = (result.choice as Row).value;
+      const value = result.choice.value;
       if (this.mode === "effort") void this.setEffort(value.effort ?? "default", result.save);
       else void this.select(value, result.save);
     } else {
       this.cursor = result;
       this.error = "";
-      const rows = this.view().rows;
       if (!this.cursor.focus) {
+        const rows = this.view().rows;
         const typed =
           this.mode === "effort" ? rows.find((row) => row.id === result.query.trim()) : undefined;
         this.cursor = { ...result, focus: typed?.id ?? rows[0]?.id };
@@ -203,6 +210,7 @@ export class SelectionMenu {
     this.flush();
   }
   setEffort(level: string, save = false) {
+    if (this.applying) return;
     const current = this.session.selection;
     const levels = this.info(current).efforts;
     if (level !== "default" && levels && !levels.includes(level)) {
@@ -218,13 +226,15 @@ export class SelectionMenu {
     );
   }
   select(value: Selection, save = false) {
+    if (this.applying) return;
     const prior = this.session.selection;
+    if (identity(prior) === identity(value))
+      return this.apply({ ...value, effort: prior.effort }, "model", save);
     const levels = this.info(value).efforts;
     const saved = this.defaults?.effort(value);
     const invalid = saved && levels && !levels.includes(saved);
     const compatible = levels?.includes(prior.effort ?? "") ? prior.effort : undefined;
-    const effort =
-      identity(prior) === identity(value) ? prior.effort : (!invalid && saved) || compatible;
+    const effort = (!invalid && saved) || compatible;
     return this.apply({ ...value, effort }, "model", save, invalid ? saved : undefined);
   }
   private async apply(value: Selection, kind: "model" | "effort", save: boolean, invalid?: string) {
@@ -254,9 +264,16 @@ export class SelectionMenu {
           "warn",
           "Switched from your ChatGPT plan to an API key. API charges may apply.",
         );
-      this.notice("ok", this.clean(`Switched model to ${value.model}`));
-      if (!effort && prior.effort)
-        this.notice("info", this.clean(`Cleared effort ${prior.effort}. Using the model default.`));
+      if (identity(prior) !== identity(value)) {
+        this.notice("ok", this.clean(`Switched model to ${value.model}`));
+        if (!effort && prior.effort)
+          this.notice(
+            "info",
+            this.clean(`Cleared effort ${prior.effort}. Using the model default.`),
+          );
+      } else if (!save) {
+        this.notice("info", this.clean(`Already using ${value.model}`));
+      }
     } catch (err) {
       if (this.open) this.error = message(err);
       else this.notice("error", this.clean(message(err)));

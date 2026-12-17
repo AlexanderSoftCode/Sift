@@ -108,10 +108,7 @@
     "gpt-daybreak-red-latest": {
       "efforts": ["none", "low", "medium", "high", "xhigh", "max"],
       "contextWindow": 400000
-    },
-    "text-embedding-3-large": { "contextWindow": 8191 },
-    "text-embedding-3-small": { "contextWindow": 8191 },
-    "text-embedding-ada-002": { "contextWindow": 8192 }
+    }
   },
   "api.deepseek.com": {
     "deepseek-flash": { "efforts": ["low", "high", "max"], "contextWindow": 1048576 },

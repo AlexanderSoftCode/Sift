@@ -143,6 +143,6 @@ export function fitWidth(line: string, cols: number): string {
   if (Bun.stringWidth(line) <= cols) return line;
   let cut = Bun.sliceAnsi(line, 0, cols);
   // Bun includes a wide glyph that starts in the last cell.
-  if (Bun.stringWidth(cut) > cols) cut = Bun.sliceAnsi(line, 0, cols - 1);
+  if (Bun.stringWidth(cut) > cols) cut = Bun.sliceAnsi(line, 0, Math.max(0, cols - 1));
   return `${cut}${RESET}${line.includes("\x1b]8;") ? OSC8_CLOSE : ""}`;
 }

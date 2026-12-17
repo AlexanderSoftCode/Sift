@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import catalog from "./catalog.json";
-import { compatibleEffort, effortLevels } from "./effort";
+import { bundled } from "./effort";
 import { listModels } from "./models";
 import { OpenAICompatProvider } from "./openai";
 import { ResponsesProvider } from "./responses";
@@ -102,31 +102,16 @@ test("cancel while credentials are pending skips fetch", async () => {
   await expect(result).rejects.toMatchObject({ kind: "cancelled" });
   expect(fetched).toBe(false);
 });
-test("only exact host and model matches use bundled fallback levels", () => {
+test("only exact host and model matches use bundled fallback metadata", () => {
   for (const [host, models] of Object.entries(catalog)) {
     for (const [id, metadata] of Object.entries(models)) {
-      expect(effortLevels({ id }, `https://${host}/v1`)).toEqual(
-        "efforts" in metadata ? metadata.efforts : undefined,
-      );
-      expect(effortLevels({ id }, baseUrl)).toBeUndefined();
-      expect(effortLevels({ id, efforts: ["custom"] }, `https://${host}/v1`)).toEqual(["custom"]);
+      expect(bundled(id, `https://${host}/v1`)).toEqual(metadata);
+      expect(bundled(id, baseUrl)).toBeUndefined();
     }
   }
   const openai = "https://api.openai.com/v1";
-  expect(effortLevels({ id: "unknown" }, openai)).toBeUndefined();
-  expect(effortLevels({ id: "constructor" }, openai)).toBeUndefined();
-});
-
-test("reported efforts take precedence and switching never clamps", () => {
-  const model = { id: "gpt-6.3-astra" };
-  const openai = "https://api.openai.com/v1";
-  const levels = effortLevels({ ...model, efforts: ["low", "high"] }, openai);
-  expect(compatibleEffort("high", levels)).toBe("high");
-  expect(compatibleEffort("max", levels)).toBeUndefined();
-  expect(compatibleEffort("high", undefined)).toBeUndefined();
-  expect(
-    effortLevels({ id: "deepseek-flash", efforts: ["low", "max"] }, "https://api.deepseek.com/v1"),
-  ).toEqual(["low", "max"]);
+  expect(bundled("unknown", openai)).toBeUndefined();
+  expect(bundled("constructor", openai)).toBeUndefined();
 });
 
 test("unset effort preserves exact wire bodies and explicit effort leaves the input prefix intact", async () => {

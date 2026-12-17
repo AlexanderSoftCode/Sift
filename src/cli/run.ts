@@ -228,7 +228,15 @@ async function prepareCommon(
   }
 
   const rgPath = (opts.rgPath ?? resolveRipgrep)();
-  const notice = await providers.activate(initial.provider);
+  let notice: string | undefined;
+  try {
+    notice = await providers.activate(initial.provider);
+  } catch (err) {
+    if (err instanceof ConfigError && defaults?.hasSavedModel) {
+      throw new ConfigError(`${err.message} (saved in ${defaults.file})`, { cause: err });
+    }
+    throw err;
+  }
   if (notice) {
     if (oneShot) out.info(`sift: ${notice}`);
     else warnings.push(notice);

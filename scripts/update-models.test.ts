@@ -25,7 +25,14 @@ test("extract only explicit efforts in stable model order, preserving level orde
   await updateModels(
     {
       deepseek,
-      openai: { models: { z: metadata, skip: { reasoning: true }, "a/b": metadata } },
+      openai: {
+        models: {
+          z: metadata,
+          skip: { reasoning: true },
+          "text-embedding-3-small": { limit: { context: 8191 } },
+          "a/b": metadata,
+        },
+      },
       other: deepseek,
     },
     output,

@@ -13,7 +13,7 @@ type Data = z.infer<typeof schema>;
 type Entry = z.infer<typeof entry>;
 
 export class Defaults {
-  private readonly file: string;
+  readonly file: string;
   private readonly key: string;
   private value: Entry = {};
   constructor(
@@ -26,9 +26,15 @@ export class Defaults {
   get model() {
     return this.value.selection ?? this.fallback;
   }
+  get hasSavedModel() {
+    return this.value.selection !== undefined;
+  }
   effort({ provider, model }: Selection) {
-    const saved = this.value.efforts?.[provider]?.[model];
-    return typeof saved === "string" ? saved : undefined;
+    const efforts = this.value.efforts;
+    if (!efforts || !Object.hasOwn(efforts, provider)) return undefined;
+    const levels = efforts[provider];
+    if (!levels || !Object.hasOwn(levels, model)) return undefined;
+    return levels[model];
   }
   private async read(): Promise<Data> {
     try {
@@ -48,13 +54,20 @@ export class Defaults {
   }
   async save(kind: "model" | "effort", { provider, model, effort }: Selection) {
     const data = await this.read();
-    const next = { ...data.configs[this.key] };
+    const existing = Object.hasOwn(data.configs, this.key) ? data.configs[this.key] : undefined;
+    const next: Entry = { ...existing };
     if (kind === "model") next.selection = { provider, model };
     else {
-      const levels = { ...next.efforts?.[provider] };
+      const current =
+        next.efforts && Object.hasOwn(next.efforts, provider) ? next.efforts[provider] : undefined;
+      const levels = { ...current };
       if (effort) levels[model] = effort;
       else delete levels[model];
-      next.efforts = { ...next.efforts, [provider]: levels };
+      const efforts = { ...next.efforts };
+      if (Object.keys(levels).length > 0) efforts[provider] = levels;
+      else delete efforts[provider];
+      if (Object.keys(efforts).length > 0) next.efforts = efforts;
+      else delete next.efforts;
     }
     data.configs = { ...data.configs, [this.key]: next };
     const temp = `${this.file}.${crypto.randomUUID()}.tmp`;

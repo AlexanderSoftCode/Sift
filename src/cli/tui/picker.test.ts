@@ -25,3 +25,22 @@ test("wrap, scroll and save the highlighted item", () => {
   });
   expect(reducePicker(last, picker, { kind: "down" })).toEqual({ ...cursor, focus: "0" });
 });
+
+test("backspace on an empty query keeps focus and ungrouped rows separate from groups", () => {
+  const focused = { query: "", focus: "5" };
+  expect(reducePicker(focused, picker, { kind: "backspace" })).toBe(focused);
+  const mixed = {
+    title: "Models",
+    notes: [],
+    filter: true,
+    save: false,
+    rows: [
+      { id: "a", label: "model-a", group: "openai · API key" },
+      { id: "custom", label: 'Use "x" with test' },
+    ],
+  };
+  const rendered = renderPicker({ query: "x", focus: "a" }, mixed, 60);
+  const customIdx = rendered.findIndex((l) => l.includes('Use "x" with test'));
+  expect(customIdx).toBeGreaterThan(0);
+  expect(rendered[customIdx - 1]?.trim()).toBe("");
+});

@@ -13,9 +13,9 @@ export interface Cursor {
   query: string;
   focus?: string;
 }
-export interface Picker {
+export interface Picker<T extends Choice = Choice> {
   title: string;
-  rows: readonly Choice[];
+  rows: readonly T[];
   notes: string[];
   filter: boolean;
   save: boolean;
@@ -27,11 +27,11 @@ function index(cursor: Cursor, rows: readonly Choice[]) {
   return found >= 0 ? found : 0;
 }
 
-export function reducePicker(
+export function reducePicker<T extends Choice>(
   cursor: Cursor,
-  picker: Picker,
+  picker: Picker<T>,
   key: KeyEvent,
-): Cursor | "cancel" | { choice: Choice; save: boolean } {
+): Cursor | "cancel" | { choice: T; save: boolean } {
   const { rows } = picker;
   const i = index(cursor, rows);
   switch (key.kind) {
@@ -52,7 +52,9 @@ export function reducePicker(
         focus: rows[(i + (key.kind === "up" ? -1 : 1) + rows.length) % rows.length]?.id,
       };
     case "backspace":
-      return picker.filter ? { query: Array.from(cursor.query).slice(0, -1).join("") } : cursor;
+      return picker.filter && cursor.query
+        ? { query: Array.from(cursor.query).slice(0, -1).join("") }
+        : cursor;
     case "text":
     case "paste":
       return picker.filter ? { query: cursor.query + line(key.text) } : cursor;
@@ -70,6 +72,7 @@ export function renderPicker(cursor: Cursor, picker: Picker, cols: number) {
   let group: string | undefined;
   for (const [offset, row] of rows.slice(first, first + 8).entries()) {
     if (row.group && row.group !== group) lines.push(ansi.bold(line(row.group)));
+    else if (!row.group && group) lines.push("");
     group = row.group;
     const selected = first + offset === i;
     const label = (selected ? "→ " : "  ") + (row.current ? "✓ " : "  ") + line(row.label);

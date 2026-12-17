@@ -58,30 +58,21 @@ export class Session {
     if (this.busy) throw new Error("Session is busy");
   }
 
-  setModel(model: string) {
-    this.requireIdle();
-    const previous = this.current;
-    this.commit(model === previous.model ? previous : { provider: previous.provider, model });
-    return this.current.effort === undefined ? previous.effort : undefined;
-  }
-  private commit(next: Selection) {
-    this.provider = this.opts.providers.create(next);
-    this.current = next;
-  }
   async select(next: Selection, save?: () => Promise<void>) {
     this.requireIdle();
     if (!save && next.provider === this.current.provider) {
-      this.commit(next);
+      this.provider = this.opts.providers.create(next);
+      this.current = next;
       return;
     }
     this.switching = true;
     try {
       const provider = this.opts.providers.create(next);
+      await save?.();
       const notice =
         next.provider === this.current.provider
           ? undefined
           : await this.opts.providers.activate(next.provider);
-      await save?.();
       this.current = next;
       this.provider = provider;
       return notice;

@@ -492,8 +492,15 @@ test("interactive defaults are scoped by config, provider and model, leaving one
   expect((await run()).settings?.model).toBe("test-model");
   await defaults.save("effort", { ...saved, effort: undefined });
   expect((await interactive([])).settings?.effort).toBeUndefined();
+  expect(
+    (await Bun.file(path.join(base, "defaults.json")).json()).configs["config.json"].efforts,
+  ).toBeUndefined();
+  expect(defaults.effort({ provider: "constructor", model: "name" })).toBeUndefined();
   await other.load([]);
   expect(other.effort(saved)).toBe("low");
   await defaults.save("model", { provider: "missing", model: "oops" });
-  expect((await interactive([])).code).toBe(2);
+  const missing = await interactive([]);
+  expect(missing.code).toBe(2);
+  expect(missing.stderr).toContain('"missing"');
+  expect(missing.stderr).toContain("defaults.json");
 });

@@ -89,6 +89,7 @@ class PacedProvider implements Provider {
 }
 
 interface SessionOptions {
+  defaults?: Defaults;
   source?: InteractiveOptions["source"];
   readonly cols: number;
   readonly rows: number;
@@ -123,7 +124,9 @@ function startSession(opts: SessionOptions) {
   const signals = new EventEmitter();
   const out = new Output(new MemoryStream(), new MemoryStream());
   const done = runInteractive({
-    defaults: new Defaults(path.join(dir, "config.json"), { provider: "test", model: MODEL }),
+    defaults:
+      opts.defaults ??
+      new Defaults(path.join(dir, "config.json"), { provider: "test", model: MODEL }),
     source: opts.source,
     session: new Session({
       workspace: new Workspace(dir),
@@ -800,5 +803,58 @@ test("typing an unknown effort selects the typed level on Enter and default clea
   await see("Reasoning effort: custom");
   s.stdin.send("/effort default\r");
   await see("Reasoning effort: default");
+  await s.exit();
+});
+
+test("saving the active model skips switch/effort warnings, no-op keys keep errors, and duplicate ids do not trap navigation", async () => {
+  const file = path.join(dir, "defaults.json");
+  await writeFile(
+    file,
+    JSON.stringify({
+      version: 1,
+      configs: { "config.json": { efforts: { test: { [MODEL]: "unsupported" } } } },
+    }),
+  );
+  const defaults = new Defaults(path.join(dir, "config.json"), { provider: "test", model: MODEL });
+  await defaults.load([]);
+  const s = startSession({
+    cols: 100,
+    rows: 30,
+    defaults,
+    provider: new ScriptedProvider([]),
+    source: {
+      list: () => [{ name: "test", ready: true }],
+      metadata: (_, id) => ({ id, efforts: ["low"] }),
+      listModels: async () => [
+        { id: MODEL, efforts: ["low"] },
+        { id: MODEL, efforts: ["low"] },
+        { id: "next-model" },
+      ],
+    },
+  });
+  const see = (text: string) => waitFor(s.screen, (lines) => lines.join("\n").includes(text));
+  await see("❯");
+  // Saving the active model should not warn about an unused saved effort or say "Switched model"
+  s.stdin.send("/model\r");
+  await see("next-model");
+  s.stdin.send("\x13");
+  await see("Saved model default");
+  const afterSave = (await s.screen.lines()).join("\n");
+  expect(afterSave).not.toContain("Ignoring unsupported saved effort");
+  expect(afterSave).not.toContain(`Switched model to ${MODEL}`);
+
+  // Corrupt defaults: a no-op key (Left arrow) must not clear the visible error
+  await writeFile(file, "broken");
+  s.stdin.send("/model\r");
+  await see("next-model");
+  s.stdin.send("\x13");
+  await see("Cannot read valid defaults");
+  s.stdin.send("\x1b[D");
+  await Bun.sleep(50);
+  expect((await s.screen.visible()).join("\n")).toContain("Cannot read valid defaults");
+
+  // Duplicate model IDs must not trap Down-arrow navigation
+  s.stdin.send("\x1b[B\r");
+  await see("Switched model to next-model");
   await s.exit();
 });
