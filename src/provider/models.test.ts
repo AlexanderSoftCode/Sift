@@ -49,7 +49,12 @@ test("plan discovery keeps listed slugs and extracts level objects", async () =>
     }),
   ).toEqual([{ id: "a", name: "A", efforts: ["low", "high"], defaultEffort: "low" }]);
 });
-test.each([401, 429, 500])("HTTP %i only retries one authorization failure", async (status) => {
+test.each([
+  [401, "auth"],
+  [404, "not_found"],
+  [429, "rate_limit"],
+  [500, "server"],
+] as const)("HTTP %i only retries one authorization failure", async (status, kind) => {
   const calls: string[] = [];
   const result = listModels(
     {
@@ -63,7 +68,7 @@ test.each([401, 429, 500])("HTTP %i only retries one authorization failure", asy
     },
     signal,
   );
-  await expect(result).rejects.toThrow(`HTTP ${status}`);
+  await expect(result).rejects.toMatchObject({ status, kind, retryable: false });
   expect(calls).toEqual(status === 401 ? ["Bearer old", "Bearer new"] : ["Bearer old"]);
 });
 test("cancel while credentials are pending skips fetch", async () => {
@@ -101,7 +106,7 @@ test("reported efforts override documented defaults and switching never clamps",
 test("unset effort preserves exact wire bodies and explicit effort leaves the input prefix intact", async () => {
   const bodies: string[] = [];
   for (const Client of [OpenAICompatProvider, ResponsesProvider]) {
-    for (const effort of [undefined, "high"]) {
+    for (const effort of [undefined, "  ", "high"]) {
       const client = new Client({
         baseUrl,
         model: "m",
@@ -131,8 +136,96 @@ test("unset effort preserves exact wire bodies and explicit effort leaves the in
     '{"model":"m","instructions":"sys","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}],"store":false,"include":["reasoning.encrypted_content"],"stream":true';
   expect(bodies).toEqual([
     `${chat}}`,
+    `${chat}}`,
     `${chat},"reasoning_effort":"high"}`,
+    `${plan}}`,
     `${plan}}`,
     `${plan},"reasoning":{"effort":"high"}}`,
   ]);
+});
+
+test("failed body cleanup does not prevent a forced refresh", async () => {
+  const models = await listModels(
+    {
+      baseUrl,
+      getApiKey: ({ force }) => (force ? "new" : "old"),
+      fetch: async (_, init) => {
+        if (new Headers(init.headers).get("authorization") === "Bearer new")
+          return Response.json({ data: [{ id: "ok" }] });
+        return new Response(
+          new ReadableStream({
+            cancel() {
+              throw new Error("broken connection");
+            },
+          }),
+          { status: 401 },
+        );
+      },
+    },
+    signal,
+  );
+  expect(models).toEqual([{ id: "ok" }]);
+});
+
+test("discovery deadline also bounds pending credential refresh", async () => {
+  const result = listModels(
+    { baseUrl, timeoutMs: 10, getApiKey: () => new Promise(() => {}) },
+    signal,
+  );
+  await expect(result).rejects.toMatchObject({ kind: "timeout", retryable: false });
+});
+
+test("changing effort preserves serialized tools and the full reasoning replay prefix", async () => {
+  for (const Client of [OpenAICompatProvider, ResponsesProvider]) {
+    const chat = Client === OpenAICompatProvider;
+    const bodies: string[] = [];
+    const origin = `${baseUrl}${chat ? "chat/completions" : "responses"}#m`;
+    for (const effort of [undefined, "high"]) {
+      const client = new Client({
+        baseUrl,
+        model: "m",
+        effort,
+        getApiKey: () => "fake",
+        fetch: async (_, init) => {
+          bodies.push(String(init.body));
+          return new Response(null, { status: 400 });
+        },
+      });
+      const stream = client.stream(
+        {
+          messages: [
+            { role: "system", content: "stable" },
+            { role: "user", content: "first" },
+            {
+              role: "assistant",
+              content: null,
+              origin,
+              reasoning_content: "private reasoning",
+              responsesItems: [
+                { type: "reasoning", encrypted_content: "sealed" },
+                { type: "function_call", call_id: "c", name: "ping", arguments: "{}" },
+              ],
+              tool_calls: [
+                { id: "c", type: "function", function: { name: "ping", arguments: "{}" } },
+              ],
+            },
+            { role: "tool", tool_call_id: "c", content: "pong" },
+            { role: "assistant", content: "done", origin },
+            { role: "user", content: "next" },
+          ],
+          tools: [
+            {
+              type: "function",
+              function: { name: "ping", description: "ping", parameters: { type: "object" } },
+            },
+          ],
+        },
+        signal,
+      );
+      await expect(stream.next()).rejects.toMatchObject({ status: 400 });
+    }
+    expect(bodies[0]).toContain(chat ? "private reasoning" : "sealed");
+    expect(bodies[0]).toContain('"tools":[');
+    expect(bodies[1]).toStartWith(`${bodies[0]?.slice(0, -1)},`);
+  }
 });

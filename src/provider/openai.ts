@@ -152,7 +152,7 @@ export class OpenAICompatProvider implements Provider {
       ...(req.tools.length > 0 ? { tools: req.tools } : {}),
       stream: true,
       stream_options: { include_usage: true },
-      ...(this.opts.effort !== undefined ? { reasoning_effort: this.opts.effort } : {}),
+      ...(this.opts.effort?.trim() ? { reasoning_effort: this.opts.effort } : {}),
     });
     yield* streamSSE(
       this.transport,

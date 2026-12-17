@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { kindFromStatus } from "./retry";
 import { APIError } from "./errors";
 import { getApiKey, resolveTransport, type TransportOptions } from "./openai";
 
@@ -74,11 +75,14 @@ function parseModels(raw: unknown): ModelInfo[] {
 }
 
 export async function listModels(
-  opts: Pick<TransportOptions, "getApiKey" | "fetch"> & { readonly baseUrl: string },
+  opts: Pick<TransportOptions, "getApiKey" | "fetch"> & {
+    readonly baseUrl: string;
+    readonly timeoutMs?: number;
+  },
   cancel: AbortSignal,
 ): Promise<readonly ModelInfo[]> {
   const transport = resolveTransport(opts);
-  const signal = AbortSignal.any([cancel, AbortSignal.timeout(10_000)]);
+  const signal = AbortSignal.any([cancel, AbortSignal.timeout(opts.timeoutMs ?? 10_000)]);
   const url = `${opts.baseUrl.replace(/\/+$/, "")}/models`;
   try {
     let force = false;
@@ -90,15 +94,15 @@ export async function listModels(
         signal,
       });
       if (!response.ok) {
-        await response.body?.cancel();
+        await response.body?.cancel().catch(() => undefined);
         if (response.status === 401 && !force) {
           force = true;
           continue;
         }
         throw new APIError(
-          [401, 403].includes(response.status) ? "auth" : "bad_request",
+          kindFromStatus(response.status),
           `could not list models (HTTP ${response.status})`,
-          { status: response.status },
+          { status: response.status, retryable: false },
         );
       }
       const raw: unknown = await response.json();
@@ -107,9 +111,10 @@ export async function listModels(
     }
   } catch (err) {
     if (cancel.aborted) throw new APIError("cancelled", "model discovery cancelled");
-    if (signal.aborted) throw new APIError("timeout", "model discovery timed out");
+    if (signal.aborted)
+      throw new APIError("timeout", "model discovery timed out", { retryable: false });
     if (err instanceof APIError) throw err;
     if (err instanceof SyntaxError) throw new APIError("bad_request", "invalid JSON in model list");
-    throw new APIError("network", "could not fetch models", { cause: err });
+    throw new APIError("network", "could not fetch models", { cause: err, retryable: false });
   }
 }

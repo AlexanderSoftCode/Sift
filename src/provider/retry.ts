@@ -128,7 +128,7 @@ function buildAPIError(opts: {
   });
 }
 
-function kindFromStatus(status: number): APIErrorKind {
+export function kindFromStatus(status: number): APIErrorKind {
   if (status === 401 || status === 403) return "auth";
   if (status === 404) return "not_found";
   if (status === 408) return "timeout";
