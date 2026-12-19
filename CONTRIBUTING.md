@@ -70,4 +70,5 @@ These are easy to break and are pinned by tests.
 - One concern per pull request, under about 500 lines of added production code (tests and generated files excluded).
 - Delete production code the change replaces instead of keeping it for old tests.
 - Follow the pull request template, and add `Fixes #N` for each issue the PR closes.
+- Write PR titles in Conventional Commit format (`type(scope): summary`, scope optional): the PR title and description become the merge commit on `main`.
 - Pull requests are merged with a merge commit, not squashed or rebased.
