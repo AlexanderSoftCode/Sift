@@ -15,6 +15,7 @@ function holdInChild(file: string) {
     import { withFileLock } from ${JSON.stringify(path.join(import.meta.dir, "lock.ts"))};
     await withFileLock(${JSON.stringify(file)}, async () => {
       console.log("held");
+      setInterval(() => {}, 60_000);
       await new Promise(() => {});
     });
   `;
