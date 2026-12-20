@@ -745,6 +745,7 @@ for (const cols of [40, 60])
     const busy = await s.screen.visible();
     fits(busy);
     expect(busy.some((r) => /^ {2}\S bash: printf .*… {2}\d+(ms|\.\ds)$/.test(r))).toBe(true);
+    expect(busy.some((r) => r.startsWith("  esc to interrupt "))).toBe(cols >= 60);
 
     release.resolve();
     await waitFor(s.screen, (rows) => rows.some((r) => r.includes("Done.")));
