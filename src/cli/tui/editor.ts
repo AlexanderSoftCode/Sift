@@ -1,5 +1,5 @@
 import type { Usage } from "../../provider/types";
-import { ansi, fileLink } from "./theme";
+import { ansi, truncateEnd, workspaceRow } from "./theme";
 
 export interface CursorPos {
   readonly row: number;
@@ -12,6 +12,7 @@ const PASTE_END = "\x1b[201~";
 const MAX_MENU_ROWS = 5;
 const PAD_X = 2;
 const PAD = " ".repeat(PAD_X);
+const PLACEHOLDER = "Ask anything, or type / for commands…";
 
 export interface SlashCommand {
   readonly name: string;
@@ -603,7 +604,7 @@ export function renderPromptArea(
   const { visibleText, cursorCol } = sliceVisibleInput(state.text, state.cursor, avail);
   const inputLine =
     state.text === ""
-      ? `${PAD}${promptPrefix}${ansi.muted("\x1b[7mA\x1b[27msk anything, or type / for commands…")}`
+      ? `${PAD}${promptPrefix}${ansi.muted(`\x1b[7m${PLACEHOLDER[0]}\x1b[27m${truncateEnd(PLACEHOLDER.slice(1), inner - prefixWidth - 1)}`)}`
       : `${PAD}${promptPrefix}${renderInputWithCursor(visibleText, cursorCol)}`;
 
   const lines: string[] = [divider, inputLine, divider];
@@ -648,8 +649,7 @@ export function renderPromptArea(
 
 export function renderFooter(meta: FooterMeta, cols: number): string[] {
   const inner = Math.max(16, cols - PAD_X * 2);
-  const branchText = meta.branch ? ` ${ansi.muted(`(${meta.branch})`)}` : "";
-  const line1 = `${PAD}${fileLink(meta.workspaceAbs, meta.workspaceLabel)}${branchText}`;
+  const line1 = `${PAD}${workspaceRow(meta.workspaceAbs, meta.workspaceLabel, meta.branch, inner)}`;
 
   const leftText = meta.hint ? meta.hint : formatUsageSummary(meta.usage);
   const rightText = `${meta.model}${meta.showThinking ? " · thinking" : ""}`;

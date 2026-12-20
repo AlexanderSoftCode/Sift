@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { realpathSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { z } from "zod";
 import { LocalExecutor } from "../../exec/local";
 import { calls, NO_USAGE, ScriptedProvider, text, toolCall } from "../../provider/scripted";
 import type { AssistantMessage, ModelRequest, Provider, ProviderEvent } from "../../provider/types";
 import { createTools } from "../../tools/index";
-import { createRegistry, type ToolRegistry } from "../../tools/registry";
+import { createRegistry, defineTool, type ToolRegistry } from "../../tools/registry";
 import { resolveRipgrep } from "../../tools/ripgrep";
 import { Workspace } from "../../tools/workspace";
 import type { ContextFile } from "../context";
@@ -94,6 +95,7 @@ interface SessionOptions {
   readonly cols: number;
   readonly rows: number;
   readonly provider: Provider;
+  readonly workspace?: string;
   readonly registry?: ToolRegistry;
   readonly contextFile?: ContextFile;
   readonly createProvider?: (model: string) => Provider;
@@ -129,7 +131,7 @@ function startSession(opts: SessionOptions) {
       new Defaults(path.join(dir, "config.json"), { provider: "test", model: MODEL }),
     source: opts.source,
     session: new Session({
-      workspace: new Workspace(dir),
+      workspace: new Workspace(opts.workspace ?? dir),
       registry: opts.registry ?? createRegistry([]),
       providers: {
         create: ({ model }) => opts.createProvider?.(model) ?? opts.provider,
@@ -695,6 +697,59 @@ test("a failed direct model change reports the error and keeps the session usabl
   expect(provider.requests).toHaveLength(1);
   await s.exit();
 });
+
+for (const cols of [40, 60])
+  test(`rows too wide for ${cols} columns are shortened with an ellipsis, not cut at the edge`, async () => {
+    const workspace = path.join(
+      dir,
+      "a-workspace-folder-with-a-rather-long-name",
+      "nested-project",
+    );
+    await mkdir(workspace, { recursive: true });
+    const running = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const bash = defineTool({
+      name: "bash",
+      description: "Run a command.",
+      args: z.object({ command: z.string() }),
+      execute: async () => {
+        running.resolve();
+        await release.promise;
+        return "ok";
+      },
+    });
+    const command =
+      "printf '%s\\n' alpha beta gamma delta epsilon zeta eta theta iota kappa lambda";
+    const s = startSession({
+      cols,
+      rows: 24,
+      workspace,
+      registry: createRegistry([bash]),
+      provider: new ScriptedProvider([
+        { reply: calls(toolCall("c1", "bash", { command })) },
+        { chunks: ["Done."], reply: text("Done.") },
+      ]),
+    });
+    const fits = (rows: readonly string[]) =>
+      expect(rows.filter((r) => Bun.stringWidth(r) > cols - 2)).toEqual([]);
+
+    await waitFor(s.screen, (rows) => rows.some((r) => r.includes("❯")));
+    const idle = await s.screen.visible();
+    fits(idle);
+    expect(idle.filter((r) => r.includes("…") && r.endsWith("-project"))).toHaveLength(2);
+    expect(idle.some((r) => /❯ Ask anything.*…$/.test(r))).toBe(true);
+
+    s.stdin.send("run it\r");
+    await running.promise;
+    await waitFor(s.screen, (rows) => rows.some((r) => r.includes("bash: printf")));
+    const busy = await s.screen.visible();
+    fits(busy);
+    expect(busy.some((r) => /^ {2}\S bash: printf .*… {2}\d+(ms|\.\ds)$/.test(r))).toBe(true);
+
+    release.resolve();
+    await waitFor(s.screen, (rows) => rows.some((r) => r.includes("Done.")));
+    expect(await s.exit()).toBe(0);
+  });
 
 for (const cols of [60, 100])
   test(`model picker discovery, filtering and resize at ${cols} columns`, async () => {

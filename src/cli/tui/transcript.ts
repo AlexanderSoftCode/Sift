@@ -2,11 +2,12 @@ import path from "node:path";
 import type { FileChange } from "../../tools/registry";
 import type { ContextFile } from "../context";
 import { renderMarkdown } from "./markdown";
-import { ansi, fileLink, formatFileChange } from "./theme";
+import { ansi, fileLink, formatFileChange, truncateEnd, workspaceRow } from "./theme";
 
 const PAD = "  ";
 const MAX_REASONING_LINES = 10;
 const MAX_CACHED_WIDTHS = 4;
+const BANNER_INDENT = 10;
 const FILE_TOOLS = new Set(["read_file", "edit_file", "write_file"]);
 
 export type Tone = "ok" | "warn" | "error" | "info";
@@ -123,7 +124,7 @@ function isToolLike(item: TranscriptItem): boolean {
 export function renderItem(item: TranscriptItem, cols: number, workspaceRoot: string): string[] {
   switch (item.kind) {
     case "banner":
-      return renderBanner(item);
+      return renderBanner(item, cols);
     case "warning":
       return wrapHanging(`${ansi.yellow("!")} ${ansi.muted(item.text)}`, cols, 2);
     case "user":
@@ -145,16 +146,17 @@ export function renderItem(item: TranscriptItem, cols: number, workspaceRoot: st
   }
 }
 
-function renderBanner(item: Extract<TranscriptItem, { kind: "banner" }>): string[] {
+function renderBanner(item: Extract<TranscriptItem, { kind: "banner" }>, cols: number): string[] {
   const logo = [
     `${ansi.brandBold("█▀█")} ${ansi.accentBold("▀")}`,
     `${ansi.brandBold("▀▀█")} ${ansi.accentBold("█")}`,
     `${ansi.brandBold("▀▀▀")} ${ansi.accentBold("▀")}`,
   ];
+  const width = Math.max(8, cols - BANNER_INDENT - PAD.length);
   const meta = [
-    `${ansi.bold("Sift")} ${ansi.muted("·")} ${ansi.accent(item.model)}`,
-    `${fileLink(item.workspaceAbs, item.workspaceLabel)}${item.branch ? ` ${ansi.muted(`(${item.branch})`)}` : ""}`,
-    ansi.muted("esc interrupt · ctrl+c clear/exit · / commands"),
+    truncateEnd(`${ansi.bold("Sift")} ${ansi.muted("·")} ${ansi.accent(item.model)}`, width),
+    workspaceRow(item.workspaceAbs, item.workspaceLabel, item.branch, width),
+    truncateEnd(ansi.muted("esc interrupt · ctrl+c clear/exit · / commands"), width),
   ];
   const lines = logo.map((l, i) => `${PAD}${l}   ${meta[i]}`);
   if (item.contextFile) {
