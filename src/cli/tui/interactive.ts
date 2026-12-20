@@ -21,7 +21,7 @@ import {
 } from "./editor";
 import { sanitizeText } from "./markdown";
 import { MainScreen, type TerminalOutput } from "./screen";
-import { ansi, fileLink } from "./theme";
+import { ansi, fileLink, truncateEnd } from "./theme";
 import { formatElapsed, type Tone, Transcript } from "./transcript";
 import { createTurnView, describeTurnEnd } from "./turn";
 
@@ -29,6 +29,7 @@ export type { TerminalOutput } from "./screen";
 
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const SPINNER_MS = 80;
+const SPINNER_ROW_CHROME = 8;
 const FRAME_MS = 33;
 const RESIZE_DEBOUNCE_MS = 40;
 const BRACKETED_PASTE_ON = "\x1b[?2004h";
@@ -92,8 +93,10 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
     const lines = [...transcript.render(cols), ""];
     if (busy) {
       const spin = ansi.accentBold(SPINNER_FRAMES[spinnerFrame % SPINNER_FRAMES.length] as string);
-      const elapsed = ansi.muted(formatElapsed(Date.now() - busy.startedAt));
-      lines.push(`  ${spin} ${ansi.bright(busy.status)}  ${elapsed}`, "");
+      const elapsed = formatElapsed(Date.now() - busy.startedAt);
+      const room = Math.max(8, cols - SPINNER_ROW_CHROME - Bun.stringWidth(elapsed));
+      const status = truncateEnd(ansi.bright(busy.status), room);
+      lines.push(`  ${spin} ${status}  ${ansi.muted(elapsed)}`, "");
     }
     if (menu.open) lines.push(...menu.render(cols), ...renderFooter(footerMeta(), cols));
     else lines.push(...renderPromptArea(editor, footerMeta(), cols).lines);

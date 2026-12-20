@@ -3,6 +3,7 @@ import { computeDiff, type DiffLine } from "../diff";
 
 const RESET = "\x1b[0m";
 const NBSP = "\u00a0";
+const OSC8_CLOSE = "\x1b]8;;\x07";
 
 export const ansi = {
   reset: RESET,
@@ -41,6 +42,44 @@ export const ansi = {
   /** Selected row highlight in the slash-command popup. */
   menuSelected: (s: string) => `\x1b[1;38;5;75m${s}${RESET}`,
 } as const;
+
+/** Shorten a styled line to `width` cells, ending in "…" when it had to be cut. */
+export function truncateEnd(line: string, width: number): string {
+  if (Bun.stringWidth(line) <= width) return line;
+  const room = Math.max(0, width - 1);
+  let cut = Bun.sliceAnsi(line, 0, room);
+  // Bun includes a wide glyph that starts in the last cell.
+  if (Bun.stringWidth(cut) > room) cut = Bun.sliceAnsi(line, 0, Math.max(0, room - 1));
+  return `${cut}${RESET}${line.includes("\x1b]8;") ? OSC8_CLOSE : ""}…`;
+}
+
+/** Shorten plain text to `width` cells by replacing its middle with "…", keeping both ends of a path. */
+export function truncateMiddle(text: string, width: number): string {
+  const total = Bun.stringWidth(text);
+  if (total <= width) return text;
+  if (width < 3) return truncateEnd(text, width);
+  let tail = Math.floor((width - 1) / 2);
+  let head = width - 1 - tail;
+  for (;;) {
+    const out = `${Bun.sliceAnsi(text, 0, head)}…${Bun.sliceAnsi(text, total - tail)}`;
+    if (Bun.stringWidth(out) <= width || head + tail === 0) return out;
+    if (head >= tail) head--;
+    else tail--;
+  }
+}
+
+/** The workspace path and branch as one row of at most `width` cells; a long path loses its middle. */
+export function workspaceRow(
+  absPath: string,
+  label: string,
+  branch: string | undefined,
+  width: number,
+): string {
+  const suffix = branch ? ` (${branch})` : "";
+  const room = Math.max(8, width - Bun.stringWidth(suffix));
+  const row = `${fileLink(absPath, truncateMiddle(label, room))}${suffix ? ansi.muted(suffix) : ""}`;
+  return truncateEnd(row, width);
+}
 
 /** Wrap text in an OSC 8 terminal hyperlink (clickable in Ghostty, Zed, VS Code, iTerm2, etc.). */
 export function osc8Link(url: string, label: string): string {
@@ -149,7 +188,7 @@ function renderDiffLine(line: DiffLine, numWidth: number, barWidth: number): str
 }
 
 /** Wrap at spaces (mid-word only for words longer than a row), keeping the first row's indentation. */
-function wrapCode(text: string, width: number): string[] {
+export function wrapCode(text: string, width: number): string[] {
   if (Bun.stringWidth(text) <= width) return [text];
   const lead = /^ */.exec(text)?.[0].length ?? 0;
   return Bun.wrapAnsi(`${NBSP.repeat(lead)}${text.slice(lead)}`, width, {
