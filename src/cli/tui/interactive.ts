@@ -85,7 +85,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
     ),
     showThinking,
     usage: session.usage,
-    ...(busy ? { hint: "esc or ctrl+c to interrupt" } : {}),
+    ...(busy ? { hint: "esc to interrupt" } : {}),
   });
 
   const frame = (): string[] => {
