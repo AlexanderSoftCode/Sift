@@ -1,5 +1,5 @@
 import path from "node:path";
-import { ansi, fileLink, osc8Link, stripControl } from "./theme";
+import { ansi, fileLink, osc8Link, stripControl, wrapCode } from "./theme";
 
 const LEFT_PADDING = 2;
 const RIGHT_PADDING = 2;
@@ -292,13 +292,9 @@ function layoutFlow(flow: Flow, width: number): string[] {
     const wrapped =
       Bun.stringWidth(source) <= avail
         ? [source]
-        : Bun.wrapAnsi(
-            source,
-            avail,
-            flow.code
-              ? { hard: true, wordWrap: false, trim: false }
-              : { hard: true, wordWrap: true },
-          ).split("\n");
+        : flow.code
+          ? wrapCode(source, avail)
+          : Bun.wrapAnsi(source, avail, { hard: true, wordWrap: true }).split("\n");
     rows.push(...wrapped);
   }
   return rows.map((row, i) => `${i === 0 ? flow.first : flow.rest}${row === "" ? "" : style(row)}`);

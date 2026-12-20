@@ -188,7 +188,7 @@ function renderDiffLine(line: DiffLine, numWidth: number, barWidth: number): str
 }
 
 /** Wrap at spaces (mid-word only for words longer than a row), keeping the first row's indentation. */
-function wrapCode(text: string, width: number): string[] {
+export function wrapCode(text: string, width: number): string[] {
   if (Bun.stringWidth(text) <= width) return [text];
   const lead = /^ */.exec(text)?.[0].length ?? 0;
   return Bun.wrapAnsi(`${NBSP.repeat(lead)}${text.slice(lead)}`, width, {

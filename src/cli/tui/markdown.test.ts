@@ -123,6 +123,17 @@ describe("renderMarkdown block layout", () => {
     ).toBe("x".repeat(80));
     expect(out).toContain("  │   indented");
   });
+
+  test("long fenced code lines break at spaces and keep their indentation, like the diff view", () => {
+    const code =
+      "    const appliedPercent = Math.min(Math.max(bestPercent, 0), 100); // never below zero";
+    const out = plain(`\`\`\`ts\n${code}\n\`\`\``);
+    const body = out.filter((l) => l.startsWith("  │ ")).map((l) => l.slice(4));
+    expect(body.length).toBeGreaterThan(1);
+    expect(body[0]?.startsWith("    const ")).toBe(true);
+    const shown = body.flatMap((row) => row.trim().split(" "));
+    expect(shown).toEqual(code.trim().split(" "));
+  });
 });
 
 describe("formatFileChange wrapping", () => {
