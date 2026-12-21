@@ -132,7 +132,7 @@ describe("discovery", () => {
         `could not reach ${issuer}: no reply within 0.1 s`,
       );
     } finally {
-      stall.stop(true);
+      void stall.stop(true);
     }
   });
 

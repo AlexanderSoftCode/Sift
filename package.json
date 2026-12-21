@@ -8,15 +8,14 @@
   },
   "scripts": {
     "fetch-rg": "bun scripts/fetch-rg.ts",
-    "lint": "biome lint --error-on-warnings src scripts && bun scripts/check-suppressions.ts && bun scripts/check-home-paths.ts",
-    "format:check": "biome format src scripts"
+    "lint": "bun lint --max-warnings=0 src scripts && bun scripts/check-suppressions.ts && bun scripts/check-home-paths.ts",
+    "format:check": "bun fmt --check src scripts"
   },
   "private": true,
   "engines": {
     "bun": "1.5.0"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.5.15",
     "@types/bun": "latest",
     "@xterm/headless": "^6.0.0"
   },

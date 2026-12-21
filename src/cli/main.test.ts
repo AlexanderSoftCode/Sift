@@ -25,11 +25,7 @@ function sse(reply: Reply): string {
       type: "function",
       function: { name: "bash", arguments: JSON.stringify({ command: reply.bash }) },
     };
-    return (
-      chunk({ role: "assistant", tool_calls: [call] }) +
-      chunk({}, "tool_calls") +
-      "data: [DONE]\n\n"
-    );
+    return chunk({ role: "assistant", tool_calls: [call] }) + chunk({}, "tool_calls") + DONE;
   }
   return "";
 }
@@ -73,7 +69,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  server.stop(true);
+  void server.stop(true);
   await rm(base, { recursive: true, force: true });
 });
 

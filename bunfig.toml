@@ -1,0 +1,204 @@
+[fmt]
+printWidth = 100
+
+[lint]
+typeAware = true
+
+[lint.rules]
+# Project rules
+"no-console" = "error"
+"@typescript-eslint/no-explicit-any" = "error"
+"@typescript-eslint/ban-ts-comment" = ["error", { ts-ignore = true, ts-nocheck = true, ts-expect-error = false }]
+"no-empty" = "error"
+"@typescript-eslint/no-empty-function" = "error"
+"@typescript-eslint/no-unused-expressions" = "error"
+"no-shadow-restricted-names" = "error"
+"no-lonely-if" = "error"
+"unicorn/no-lonely-if" = "error"
+"@typescript-eslint/no-non-null-assertion" = "error"
+"@typescript-eslint/consistent-type-imports" = "error"
+"@typescript-eslint/only-throw-error" = "error"
+"@typescript-eslint/no-unused-vars" = ["error", { args = "all" }]
+"no-unused-private-class-members" = "error"
+"no-useless-catch" = "error"
+"@typescript-eslint/no-floating-promises" = "error"
+"@typescript-eslint/no-misused-promises" = "error"
+"@typescript-eslint/switch-exhaustiveness-check" = ["error", { considerDefaultExhaustiveForUnions = true }]
+"@typescript-eslint/unbound-method" = "error"
+"@typescript-eslint/prefer-promise-reject-errors" = ["error", { allowThrowingAny = true }] # AbortSignal.reason is `any`
+"@typescript-eslint/no-unsafe-assignment" = "error"
+"@typescript-eslint/no-unsafe-member-access" = "error"
+"@typescript-eslint/no-unsafe-return" = "error"
+"@typescript-eslint/no-unsafe-argument" = "error"
+"@typescript-eslint/no-unsafe-call" = "error"
+"@typescript-eslint/no-unnecessary-type-assertion" = "error"
+"@typescript-eslint/no-base-to-string" = "error"
+"@typescript-eslint/no-redundant-type-constituents" = "error"
+"@typescript-eslint/require-await" = "off"
+"no-restricted-syntax" = ["error",
+  { selector = "TSAsExpression[expression.type='TSAsExpression'][expression.typeAnnotation.type='TSUnknownKeyword']", message = "Avoid double type assertion (`as unknown as ...`). Narrow the type properly with a type guard or schema." },
+]
+
+# Correctness and style checks that the defaults leave off
+"eqeqeq" = ["error", "always", { null = "ignore" }]
+"no-sequences" = "error"
+"@typescript-eslint/no-extraneous-class" = "error"
+"@typescript-eslint/no-useless-constructor" = "error"
+"@typescript-eslint/no-useless-empty-export" = "error"
+"no-extra-label" = "error"
+"no-lone-blocks" = "error"
+"no-useless-rename" = "error"
+"unicorn/no-useless-switch-case" = "error"
+"no-unneeded-ternary" = "error"
+"no-undef-init" = "error"
+"prefer-arrow-callback" = "error"
+"unicorn/prefer-date-now" = "error"
+"unicorn/prefer-array-flat-map" = "error"
+"unicorn/prefer-array-index-of" = "error"
+"@typescript-eslint/dot-notation" = "error"
+"prefer-numeric-literals" = "error"
+"@typescript-eslint/prefer-optional-chain" = "error"
+"prefer-regex-literals" = "error"
+"no-constructor-return" = "error"
+"no-inner-declarations" = "error"
+"radix" = "error"
+"@typescript-eslint/no-implied-eval" = "error"
+"unicorn/prefer-math-min-max" = "error"
+"unicorn/prefer-modern-math-apis" = "error"
+"oxc/no-accumulating-spread" = "error"
+"no-eval" = "error"
+"prefer-exponentiation-operator" = "error"
+"@typescript-eslint/consistent-type-exports" = "error"
+"@typescript-eslint/prefer-literal-enum-member" = "error"
+"unicorn/prefer-node-protocol" = "error"
+"prefer-template" = "error"
+"unicorn/prefer-number-properties" = "error"
+"no-label-var" = "error"
+"no-octal-escape" = "error"
+"no-proto" = "error"
+"no-self-compare" = "error"
+"no-template-curly-in-string" = "error"
+"@typescript-eslint/adjacent-overload-signatures" = "error"
+"default-case-last" = "error"
+"unicorn/no-instanceof-array" = "error"
+"array-callback-return" = "error"
+
+# Tests
+[[lint.overrides]]
+files = ["src/**/*.test.ts"]
+[lint.overrides.rules]
+"no-console" = "off"
+"no-empty" = "off"
+"@typescript-eslint/no-empty-function" = "off"
+"bun:test/no-disabled-tests" = "error"
+"bun:test/no-focused-tests" = "error"
+"bun:test/no-duplicate-hooks" = "error"
+"bun:test/no-conditional-expect" = "error"
+"bun:test/no-identical-title" = "error"
+"no-restricted-syntax" = ["error",
+  { selector = "TSAsExpression[expression.type='TSAsExpression'][expression.typeAnnotation.type='TSUnknownKeyword']", message = "Avoid double type assertion (`as unknown as ...`). Narrow the type properly with a type guard or schema." },
+  { selector = "CallExpression[callee.property.name='toBe'][callee.object.callee.name='expect'][callee.object.arguments.0.value=true][arguments.0.value=true]", message = "Tautological assertion (`expect(true).toBe(true)`). Assert actual behavior or return values." },
+  { selector = "CallExpression[callee.property.name='toBe'][callee.object.callee.name='expect'][callee.object.arguments.0.value=false][arguments.0.value=false]", message = "Tautological assertion (`expect(false).toBe(false)`). Assert actual behavior or return values." },
+  { selector = "CallExpression[callee.property.name='toBeDefined']:has(CallExpression[callee.name='expect'])", message = "Weak assertion (`.toBeDefined()`). Assert the specific expected value, shape, or error instead." },
+  { selector = "CallExpression[callee.property.name='toBeTruthy']:has(CallExpression[callee.name='expect'])", message = "Weak assertion (`.toBeTruthy()`). Assert the exact expected value (e.g., `.toBe(true)` or `.toEqual(...)`)." },
+  { selector = "CallExpression[callee.property.name='toBeFalsy']:has(CallExpression[callee.name='expect'])", message = "Weak assertion (`.toBeFalsy()`). Assert the exact expected value (e.g., `.toBe(false)`, `.toBeUndefined()`, or `.toBeNull()`)." },
+]
+
+[[lint.overrides]]
+files = ["scripts/**/*.ts"]
+[lint.overrides.rules]
+"no-console" = "off"
+
+# Import boundaries between src/ layers (tests are exempt)
+
+[[lint.overrides]]
+files = ["src/exec/**/*.ts"]
+excludeFiles = ["src/exec/**/*.test.ts"]
+[lint.overrides.rules]
+"no-restricted-imports" = ["error", {
+  patterns = [
+    { group = ["**/agent/**", "**/auth/**", "**/cli/**", "**/provider/**", "**/tools/**", "**/trace/**"], message = "src/exec is a leaf layer and must not import from other src/ layers." },
+  ],
+}]
+
+[[lint.overrides]]
+files = ["src/auth/**/*.ts"]
+excludeFiles = ["src/auth/**/*.test.ts"]
+[lint.overrides.rules]
+"no-restricted-imports" = ["error", {
+  patterns = [
+    { group = ["**/agent/**", "**/cli/**", "**/exec/**", "**/provider/**", "**/tools/**", "**/trace/**"], message = "src/auth is a leaf layer and must not import from other src/ layers." },
+  ],
+}]
+
+[[lint.overrides]]
+files = ["src/provider/**/*.ts"]
+excludeFiles = ["src/provider/**/*.test.ts"]
+[lint.overrides.rules]
+"no-restricted-imports" = ["error", {
+  patterns = [
+    { group = ["**/agent/**", "**/auth/**", "**/cli/**", "**/exec/**", "**/tools/**", "**/trace/**"], message = "src/provider is a leaf layer; inject auth callbacks (getApiKey) from src/cli instead of importing src/auth." },
+  ],
+}]
+
+[[lint.overrides]]
+files = ["src/tools/**/*.ts"]
+excludeFiles = ["src/tools/**/*.test.ts"]
+[lint.overrides.rules]
+"no-restricted-imports" = ["error", {
+  patterns = [
+    { group = ["**/agent/**", "**/auth/**", "**/cli/**", "**/trace/**"], message = "src/tools must stay independent of agent, auth, cli and trace layers." },
+    { group = ["**/exec/**", "!**/exec/executor"], message = "Tools must depend on the abstract Executor interface (../exec/executor), not concrete executors like local or docker." },
+    { group = ["**/provider/**", "!**/provider/types", "!**/provider/credentials"], message = "Tools may only import provider types or credential env names, not concrete provider implementations." },
+  ],
+}]
+
+[[lint.overrides]]
+files = ["src/agent/**/*.ts"]
+excludeFiles = ["src/agent/**/*.test.ts"]
+[lint.overrides.rules]
+"no-restricted-imports" = ["error", {
+  patterns = [
+    { group = ["**/auth/**", "**/cli/**", "**/exec/**", "**/trace/**"], message = "src/agent must stay frontend- and environment-agnostic (no cli, auth, exec or trace imports)." },
+    { group = ["**/provider/**", "!**/provider/types", "!**/provider/errors"], message = "src/agent must only depend on provider contracts (types, errors), not concrete provider clients." },
+    { group = ["**/tools/**", "!**/tools/registry"], message = "src/agent must dispatch tools only through tools/registry, not individual tool implementations." },
+  ],
+}]
+
+[[lint.overrides]]
+files = ["src/trace/**/*.ts"]
+excludeFiles = ["src/trace/**/*.test.ts"]
+[lint.overrides.rules]
+"no-restricted-imports" = ["error", {
+  patterns = [
+    { group = ["**/auth/**", "**/cli/**", "**/exec/**", "**/tools/**"], message = "Inject tracing dependencies at CLI startup. Keep trace independent of the UI, auth, executors and tools." },
+    { group = ["**/agent/**", "!**/agent/events"], message = "Trace consumes agent events through agent/events." },
+    { group = ["**/provider/**", "!**/provider/types", "!**/provider/errors"], message = "Trace may only import provider types and errors." },
+  ],
+}]
+
+[[lint.overrides]]
+files = ["src/cli/session.ts"]
+[lint.overrides.rules]
+"no-restricted-imports" = ["error", {
+  paths = [
+    { name = "../trace/recorder", allowImportNames = ["Recorder"], message = "Session receives the Recorder interface from CLI startup." },
+  ],
+  patterns = [
+    { group = ["**/tui/**", "**/trace/**", "!**/trace/recorder", "./run", "./main", "**/auth/**", "**/exec/**", "**/provider/**", "!**/provider/types"], message = "Keep Session independent of presentation, startup, and provider implementations." },
+  ],
+}]
+
+[[lint.overrides]]
+files = ["src/cli/tui/**/*.ts"]
+excludeFiles = ["src/cli/tui/**/*.test.ts"]
+[lint.overrides.rules]
+"no-restricted-imports" = ["error", {
+  patterns = [
+    { group = ["**/agent/**", "!**/agent/events"], message = "TUI rendering modules must not import from agent/loop; consume AgentEvent from agent/events instead." },
+    { group = ["**/auth/**", "**/exec/**", "**/trace/**"], message = "TUI modules must not import auth, exec or trace internals directly." },
+    { group = ["**/provider/**", "!**/provider/types"], message = "TUI modules may only import passive provider types, not concrete provider clients." },
+    { group = ["**/tools/**", "!**/tools/registry"], message = "TUI modules may only import passive change types from tools/registry, not tool implementations." },
+    { group = ["../run"], message = "TUI modules must not import from cli/run (avoids circular dependency with the composition root)." },
+  ],
+}]

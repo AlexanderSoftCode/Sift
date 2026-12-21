@@ -124,7 +124,7 @@ test("unset effort preserves exact wire bodies and explicit effort leaves the in
         effort,
         getApiKey: () => "fake",
         fetch: async (_, init) => {
-          bodies.push(String(init.body));
+          bodies.push(init.body as string);
           return new Response(null, { status: 400 });
         },
       });
@@ -198,7 +198,7 @@ test("changing effort preserves serialized tools and the full reasoning replay p
         effort,
         getApiKey: () => "fake",
         fetch: async (_, init) => {
-          bodies.push(String(init.body));
+          bodies.push(init.body as string);
           return new Response(null, { status: 400 });
         },
       });

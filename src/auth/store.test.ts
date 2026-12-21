@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -106,7 +107,6 @@ describe("refusals", () => {
     const file = path.join(dir, AUTH_FILE);
     const elsewhere = path.join(dir, "real.json");
     writeFileSync(elsewhere, readFileSync(file), { mode: 0o600 });
-    const { rmSync } = require("node:fs") as typeof import("node:fs");
     rmSync(file);
     symlinkSync(elsewhere, file);
     expect(() => loadAuth(dir)).toThrow(`${file} is a symlink; delete it and run \`sift login\``);

@@ -112,7 +112,7 @@ test("switching models preserves full tool history and provider metadata", async
   const history: Message[] = [
     ...firstMessages("start"),
     read,
-    { role: "tool", tool_call_id: "id", content: expect.stringContaining("contents") },
+    { role: "tool", tool_call_id: "id", content: expect.stringContaining("contents") as string },
     text("answer"),
     { role: "user", content: "next" },
   ];

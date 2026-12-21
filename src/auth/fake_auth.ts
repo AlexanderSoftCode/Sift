@@ -19,7 +19,7 @@ export interface SigningKey {
 }
 
 export async function signingKey(kid: string): Promise<SigningKey> {
-  const pair = (await crypto.subtle.generateKey(
+  const pair = await crypto.subtle.generateKey(
     {
       name: "RSASSA-PKCS1-v1_5",
       modulusLength: 2048,
@@ -28,7 +28,7 @@ export async function signingKey(kid: string): Promise<SigningKey> {
     },
     true,
     ["sign", "verify"],
-  )) as CryptoKeyPair;
+  );
   const pub = await crypto.subtle.exportKey("jwk", pair.publicKey);
   return { kid, privateKey: pair.privateKey, jwk: { kty: "RSA", kid, n: pub.n, e: pub.e } };
 }
@@ -125,7 +125,9 @@ export async function fakeAuth(): Promise<FakeAuth> {
         iat: NOW / 1000,
         ...claims,
       }),
-    stop: () => server.stop(true),
+    stop: () => {
+      void server.stop(true);
+    },
   };
   return fake;
 }

@@ -40,10 +40,9 @@ export async function updateModels(raw: unknown, output: string) {
   }
 
   // Format before replacing the snapshot so a failed update cannot truncate it.
-  const formatted = Bun.spawnSync(
-    [process.execPath, "x", "--no-install", "biome", "format", "--stdin-file-path=catalog.json"],
-    { stdin: Buffer.from(JSON.stringify(catalog)) },
-  );
+  const formatted = Bun.spawnSync([process.execPath, "fmt", "--stdin-filepath=catalog.json"], {
+    stdin: Buffer.from(JSON.stringify(catalog)),
+  });
   if (!formatted.success) throw new Error(formatted.stderr.toString());
   const file = Bun.file(output);
   if ((await file.exists()) && (await file.text()) === formatted.stdout.toString()) return;

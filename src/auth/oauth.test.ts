@@ -417,7 +417,7 @@ describe("callback listener", () => {
       const redirect = new URL(attempt.urls[0]?.searchParams.get("redirect_uri") ?? "");
       expect(redirect.port).not.toBe(String(busy.port));
     } finally {
-      busy.stop(true);
+      void busy.stop(true);
     }
   });
 

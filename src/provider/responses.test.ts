@@ -16,8 +16,6 @@ const TOKEN = "eyJ-access-SECRET-0987654321";
 const ORIGIN = "https://api.test/v1/responses#gpt-test";
 const enc = new TextEncoder();
 
-type Part = string | "STALL";
-
 interface Call {
   readonly url: string;
   readonly body: Record<string, unknown>;
@@ -29,7 +27,7 @@ type Reply = (call: Call) => Response;
 
 const tracked = new WeakMap<Response, { cancelled: boolean }>();
 
-function stream(signal: AbortSignal, parts: readonly Part[]): Response {
+function stream(signal: AbortSignal, parts: readonly string[]): Response {
   const queue = [...parts];
   const state = { cancelled: false };
   const body = new ReadableStream<Uint8Array>({
@@ -65,7 +63,7 @@ function stream(signal: AbortSignal, parts: readonly Part[]): Response {
   return res;
 }
 
-function sse(parts: readonly Part[]): Reply {
+function sse(parts: readonly string[]): Reply {
   return (call) => stream(call.signal, parts);
 }
 
@@ -74,7 +72,7 @@ function error(status: number, body = "", headers: Record<string, string> = {}):
 }
 
 function times(n: number, reply: Reply): Reply[] {
-  return Array(n).fill(reply);
+  return Array<Reply>(n).fill(reply);
 }
 
 let seq = 0;
@@ -172,7 +170,7 @@ function setup(replies: Reply[], extra: Partial<OpenAICompatOptions> = {}) {
   const fetchFn: FetchLike = async (url, init) => {
     const call: Call = {
       url,
-      body: JSON.parse(String(init.body)),
+      body: JSON.parse(init.body as string) as Record<string, unknown>,
       headers: new Headers(init.headers),
       signal: init.signal as AbortSignal,
     };
@@ -407,7 +405,7 @@ describe("request body", () => {
       model: "m",
       getApiKey: () => TOKEN,
       fetch: async (_url, init) => {
-        calls.push(JSON.parse(String(init.body)));
+        calls.push(JSON.parse(init.body as string) as Record<string, unknown>);
         return stream(init.signal as AbortSignal, [
           'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n',
           "data: [DONE]\n\n",
@@ -450,7 +448,9 @@ describe("fixture replay", () => {
       },
       finishReason: "stop",
       model: "gpt-test",
-      rawUsage: expect.objectContaining({ output_tokens_details: { reasoning_tokens: 0 } }),
+      rawUsage: expect.objectContaining({
+        output_tokens_details: { reasoning_tokens: 0 },
+      }) as Record<string, unknown>,
       usage: callUsage({ inputTokens: 1200, outputTokens: 6, cacheReadTokens: 1024 }),
     });
   });
@@ -489,7 +489,9 @@ describe("fixture replay", () => {
       },
       finishReason: "tool_calls",
       model: "gpt-test",
-      rawUsage: expect.objectContaining({ output_tokens_details: { reasoning_tokens: 40 } }),
+      rawUsage: expect.objectContaining({
+        output_tokens_details: { reasoning_tokens: 40 },
+      }) as Record<string, unknown>,
       usage: callUsage({ inputTokens: 2048, outputTokens: 60, cacheReadTokens: 1920 }),
     });
   });

@@ -19,7 +19,7 @@ export interface ScriptStep {
   readonly finishReason?: FinishReason;
   readonly usage?: Usage;
   /** Thrown after the chunks */
-  readonly error?: unknown;
+  readonly error?: Error;
   /** After the chunks, wait until the signal aborts */
   readonly hang?: boolean;
 }

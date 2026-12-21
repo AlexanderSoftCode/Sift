@@ -22,9 +22,9 @@ On every push and pull request, CI runs all four checks on Linux and the test su
 
 - Use `bun test` or `bun test <file>`, never `bun run test`. There is no `test` script, so `bun run test` runs `/usr/bin/test`, which exits 0 without running anything.
 - `bun run lint` and `bun run format:check` never auto-fix. Lint fails on any warning.
-- `bun run lint` runs Biome on `src` and `scripts`, then two scripts. `scripts/check-suppressions.ts` bans suppression comments in production code and requires a reason on `@ts-expect-error` in tests. `scripts/check-home-paths.ts` bans real home paths; use `/home/user` in fixtures.
-- `biome.jsonc` holds the rules and the import boundaries between folders (tests are exempt). Custom rules are in `lint/plugins/`: `no-double-cast` everywhere and `no-weak-assertions` in tests.
-- Biome is used instead of ESLint because typescript-eslint doesn't support TypeScript 7.
+- `bun run lint` runs Bun's built-in linter on `src` and `scripts`, then two scripts. `scripts/check-suppressions.ts` bans suppression comments in production code; tests may use only `// @ts-expect-error <reason>` and `// eslint-disable-next-line <rule> -- <reason>`. `scripts/check-home-paths.ts` bans real home paths; use `/home/user` in fixtures.
+- `bunfig.toml` holds the lint rules, the format settings and the import boundaries between folders (tests are exempt). `no-restricted-syntax` bans double casts everywhere and weak assertions in tests. An override replaces a rule's whole setting, so the tests' `no-restricted-syntax` repeats the double-cast entry.
+- `bun lint` and `bun fmt` replace ESLint and Prettier; typescript-eslint doesn't support TypeScript 7.
 
 ## Code conventions
 
