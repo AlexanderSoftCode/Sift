@@ -242,6 +242,13 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
         break;
       case "usage": {
         const { usage } = session;
+        if (!usage.calls) {
+          transcript.push({
+            kind: "block",
+            lines: [ansi.bold("Session usage"), ansi.muted("No model calls yet.")],
+          });
+          break;
+        }
         const pct = cacheHitRate(usage);
         const count = (key: keyof typeof usage.reported) => {
           const reported = usage.reported[key];

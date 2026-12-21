@@ -157,7 +157,7 @@ function createResponsesParser(): SSEParser {
   let counts: Partial<TokenCounts> = {};
 
   function recordResponse(response: z.infer<typeof ResponseEvent>["response"]) {
-    model = response.model ?? model;
+    if (response.model) model = response.model;
     const usage = response.usage;
     if (!usage) return;
     rawUsage = usage;

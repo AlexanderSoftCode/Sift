@@ -555,7 +555,11 @@ describe("events", () => {
       type: "response.created",
       response: { model: "served", usage: { input_tokens: 10 } },
     });
-    const { provider } = setup([sse([created, completed(rawUsage)])]);
+    const doneEvent = ev({
+      type: "response.completed",
+      response: { model: "", usage: rawUsage },
+    });
+    const { provider } = setup([sse([created, doneEvent])]);
     const done = final((await run(provider)).events);
     expect(done.model).toBe("served");
     expect(done.rawUsage).toEqual(rawUsage);

@@ -925,6 +925,10 @@ test("/usage distinguishes zero reads from unknown writes and suppresses partial
     { reply: text("two") },
   ]);
   const s = startSession({ cols: 80, rows: 30, provider });
+  await waitFor(s.screen, (rows) => rows.some((r) => r.includes("❯")));
+  s.stdin.send("/usage\r");
+  await waitFor(s.screen, (rows) => rows.some((row) => row.includes("No model calls yet.")));
+  expect((await s.screen.lines()).join("\n")).not.toContain("unknown");
   await s.ask("first");
   s.stdin.send("/usage\r");
   await waitFor(s.screen, (rows) => rows.some((row) => row.includes("Cache write: unknown")));

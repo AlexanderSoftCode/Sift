@@ -100,7 +100,7 @@ export class StreamAssembler {
       if (choice.finish_reason) this.finishReason = toFinishReason(choice.finish_reason);
     }
 
-    this.model = chunk.model ?? this.model;
+    if (chunk.model) this.model = chunk.model;
     const u = chunk.usage;
     if (u) {
       this.rawUsage = u;

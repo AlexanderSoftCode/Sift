@@ -480,7 +480,7 @@ test("keeps the served model and last raw usage while combining split reports", 
       model: "served",
       usage: { prompt_tokens: 10, completion_tokens: 2 },
     }),
-    { choices: [], usage: rawUsage },
+    { choices: [], model: "", usage: rawUsage },
   ]);
   expect(result).toMatchObject({
     model: "served",
