@@ -99,7 +99,7 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["**/agent/**", "**/auth/**", "**/cli/**", "**/provider/**", "**/tools/**"],
+                    "group": ["**/agent/**", "**/auth/**", "**/cli/**", "**/provider/**", "**/tools/**", "**/trace/**"],
                     "message": "src/exec is a leaf layer and must not import from other src/ layers."
                   }
                 ]
@@ -119,7 +119,7 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["**/agent/**", "**/cli/**", "**/exec/**", "**/provider/**", "**/tools/**"],
+                    "group": ["**/agent/**", "**/cli/**", "**/exec/**", "**/provider/**", "**/tools/**", "**/trace/**"],
                     "message": "src/auth is a leaf layer and must not import from other src/ layers."
                   }
                 ]
@@ -139,7 +139,7 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["**/agent/**", "**/auth/**", "**/cli/**", "**/exec/**", "**/tools/**"],
+                    "group": ["**/agent/**", "**/auth/**", "**/cli/**", "**/exec/**", "**/tools/**", "**/trace/**"],
                     "message": "src/provider is a leaf layer; inject auth callbacks (getApiKey) from src/cli instead of importing src/auth."
                   }
                 ]
@@ -162,8 +162,8 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["**/agent/**", "**/auth/**", "**/cli/**"],
-                    "message": "src/tools must stay independent of agent, auth, and cli layers."
+                    "group": ["**/agent/**", "**/auth/**", "**/cli/**", "**/trace/**"],
+                    "message": "src/tools must stay independent of agent, auth, cli and trace layers."
                   },
                   {
                     "group": ["**/exec/**", "!**/exec/executor"],
@@ -193,8 +193,8 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["**/auth/**", "**/cli/**", "**/exec/**"],
-                    "message": "src/agent must stay frontend- and environment-agnostic (no cli, auth, or exec imports)."
+                    "group": ["**/auth/**", "**/cli/**", "**/exec/**", "**/trace/**"],
+                    "message": "src/agent must stay frontend- and environment-agnostic (no cli, auth, exec or trace imports)."
                   },
                   {
                     "group": ["**/provider/**", "!**/provider/types", "!**/provider/errors"],
@@ -203,6 +203,36 @@
                   {
                     "group": ["**/tools/**", "!**/tools/registry"],
                     "message": "src/agent must dispatch tools only through tools/registry, not individual tool implementations."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+
+    // ── Architectural boundary: src/trace ──────────────────────────────────
+    {
+      "includes": ["src/trace/**/*.ts", "!src/trace/**/*.test.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**/auth/**", "**/cli/**", "**/exec/**", "**/tools/**"],
+                    "message": "Inject tracing dependencies at CLI startup. Keep trace independent of the UI, auth, executors and tools."
+                  },
+                  {
+                    "group": ["**/agent/**", "!**/agent/events"],
+                    "message": "Trace consumes agent events through agent/events."
+                  },
+                  {
+                    "group": ["**/provider/**", "!**/provider/types", "!**/provider/errors"],
+                    "message": "Trace may only import provider types and errors."
                   }
                 ]
               }
@@ -222,10 +252,18 @@
             "noRestrictedImports": {
               "level": "error",
               "options": {
+                "paths": {
+                  "../trace/recorder": {
+                    "allowImportNames": ["Recorder"],
+                    "message": "Session receives the Recorder interface from CLI startup."
+                  }
+                },
                 "patterns": [
                   {
                     "group": [
                       "**/tui/**",
+                      "**/trace/**",
+                      "!**/trace/recorder",
                       "./run",
                       "./main",
                       "**/auth/**",
@@ -264,8 +302,8 @@
                     "message": "TUI rendering modules must not import from agent/loop; consume AgentEvent from agent/events instead."
                   },
                   {
-                    "group": ["**/auth/**", "**/exec/**"],
-                    "message": "TUI modules must not import auth or exec internals directly."
+                    "group": ["**/auth/**", "**/exec/**", "**/trace/**"],
+                    "message": "TUI modules must not import auth, exec or trace internals directly."
                   },
                   {
                     "group": ["**/provider/**", "!**/provider/types"],
