@@ -542,4 +542,26 @@ describe("logout", () => {
     expect(fake.requests).toHaveLength(0);
     expect(loadAuth(dir)?.tokens).toEqual(SIGNED_IN.tokens);
   });
+
+  test("releases the lock before revoking so another process is not blocked", async () => {
+    const dir = signedIn();
+    const revokeStarted = Promise.withResolvers<void>();
+    const finishRevoke = Promise.withResolvers<Response>();
+    fake.revoke = () => {
+      revokeStarted.resolve();
+      return finishRevoke.promise;
+    };
+
+    const pending = out(dir);
+    await revokeStarted.promise;
+
+    // Local tokens are already stripped and the lock is free while revoke is in flight.
+    expect(loadAuth(dir)?.tokens).toBeUndefined();
+    expect(
+      await withFileLock(path.join(dir, LOCK_FILE), async () => "acquired", { timeoutMs: 200 }),
+    ).toBe("acquired");
+
+    finishRevoke.resolve(json({ error: "unsupported_token_type" }, 400));
+    expect(await pending).toEqual({ wasSignedIn: true, revoked: false });
+  });
 });

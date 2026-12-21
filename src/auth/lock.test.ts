@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, statSync } from "node:fs";
 import path from "node:path";
+import { AUTH_FETCH_TIMEOUT_MS } from "./client";
 import { tempDir } from "./fake_auth";
 import { LOCK_POLL_MS, LOCK_TIMEOUT_MS, withFileLock } from "./lock";
 
@@ -32,6 +33,7 @@ function holdInChild(file: string) {
 describe("withFileLock", () => {
   test("defaults", () => {
     expect([LOCK_TIMEOUT_MS, LOCK_POLL_MS]).toEqual([45_000, 100]);
+    expect(LOCK_TIMEOUT_MS).toBeGreaterThan(AUTH_FETCH_TIMEOUT_MS + 10_000);
   });
 
   test("runs one holder at a time within a process", async () => {
