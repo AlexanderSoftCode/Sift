@@ -278,7 +278,7 @@ async function prepareCommon(
     tools: registry.definitions,
     now: opts.now,
     scrub: (text) => out.scrubLog(text),
-    warn: (message) => out.info(message),
+    warn: (message) => out.warn(message),
   });
   return { ws, contextFile, date, initial, providers, registry, warnings, defaults, recorder };
 }

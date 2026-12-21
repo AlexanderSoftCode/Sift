@@ -68,6 +68,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
   let showThinking = true;
   let editor: EditorState = createEditorState();
   const paste = createPasteState();
+  let pendingTurn: Promise<void> | undefined;
   let busy: ReturnType<typeof createTurnView> | undefined;
   let spinner: ReturnType<typeof setInterval> | undefined;
   let spinnerFrame = 0;
@@ -322,7 +323,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
         return;
       case "submit":
         if (res.action.text.startsWith("/")) handleSlashCommand(res.action.text);
-        else void handleTurn(res.action.text);
+        else pendingTurn = handleTurn(res.action.text);
         return;
       case "none":
         flush();
@@ -338,14 +339,22 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
     }
   };
 
+  opts.out.onWarning = (message) => {
+    transcript.push({ kind: "warning", text: clean(message) });
+    scheduleFrame();
+  };
   opts.stdin.on("data", onData);
   flush();
 
   try {
-    return await new Promise<number>((resolve) => {
+    const code = await new Promise<number>((resolve) => {
       exitResolve = resolve;
     });
+    // The CLI closes the recorder on return. Cancellation still emits terminal events.
+    await pendingTurn;
+    return code;
   } finally {
+    opts.out.onWarning = undefined;
     if (spinner) clearInterval(spinner);
     if (frameTimer) clearTimeout(frameTimer);
     if (resizeTimer) clearTimeout(resizeTimer);

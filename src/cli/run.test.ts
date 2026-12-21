@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
 import { readdirSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -15,6 +16,7 @@ import { SYSTEM_PROMPT } from "./prompt";
 import { type CliOptions, type ProviderSettings, runCli } from "./run";
 import { MemoryStream } from "./test_streams";
 import type { InteractiveOptions } from "./tui/interactive";
+import { TestScreen } from "./tui/test_screen";
 
 const KEY = "sk-test-0123456789";
 
@@ -507,6 +509,57 @@ test("interactive defaults are scoped by config, provider and model, leaving one
 });
 
 describe("event log", () => {
+  function interactivePrompt() {
+    const stdin = Object.assign(new EventEmitter(), { resume() {}, pause() {} });
+    stdin.once("newListener", () => queueMicrotask(() => stdin.emit("data", "do it\r")));
+    return { stdin, stdinIsTTY: true };
+  }
+
+  test.each(["SIGTERM", "SIGHUP"] as const)(
+    "%s drains the interactive turn before closing its log",
+    async (signal) => {
+      const signals = new FakeSignals();
+      const provider: Provider = {
+        async *stream(_req, abort) {
+          signals.send(signal);
+          await Bun.sleep(10);
+          abort.throwIfAborted();
+          yield* [];
+        },
+      };
+      const r = await cli(["--config", configFile], provider, { ...interactivePrompt(), signals });
+      expect(r.code).toBe(signal === "SIGTERM" ? 143 : 129);
+      const records = (await onlyLog())
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(records.slice(-2).map((r) => r.type)).toEqual(["turn_end", "agent_end"]);
+      expect(records.at(-1).data.kind).toBe("cancelled");
+      expect(r.stderr).toBe("");
+    },
+  );
+
+  test("interactive recording failures appear once on screen and leave stderr alone", async () => {
+    const input = interactivePrompt();
+    const screen = new TestScreen(100, 24);
+    const stdout = Object.assign(new MemoryStream(), {
+      columns: 100,
+      rows: 24,
+      write: (chunk: string) => screen.write(chunk),
+    });
+    const r = await cli(
+      ["--config", configFile],
+      () => {
+        setImmediate(() => input.stdin.emit("data", "/exit\r"));
+        return { chunks: ["still running"], reply: text("still running") };
+      },
+      { ...input, stdout, env: { SIFT_TEST_KEY: KEY, XDG_STATE_HOME: configFile } },
+    );
+    const lines = await screen.lines();
+    expect(lines.filter((line) => line.includes("could not write event log"))).toHaveLength(1);
+    expect(lines.join("\n")).toContain("still running");
+    expect(r.stderr).toBe("");
+  });
   async function onlyLog() {
     const runs = path.join(base, "sift", "runs");
     const dirs = readdirSync(runs);

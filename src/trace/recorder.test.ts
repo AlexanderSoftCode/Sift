@@ -235,3 +235,56 @@ test("invalid UTF-8 in a complete line is corruption, not replacement text", asy
   await Bun.write(file, bytes);
   await expect(readLog(file)).rejects.toThrow("line 1");
 });
+
+test("quoted Windows paths preserve adjacent JSON escapes in both call records", async () => {
+  const root = "C:\\work\\repo";
+  const { recorder, file } = setup({ root });
+  const args = {
+    command: `type "${root}\\src\\a.ts"\ncd "${root}"`,
+    content: `${root}\\a.ts\nnext\t${root}\\b.ts\tcol`,
+    path: `${root}\\my dir\\a.ts`,
+    copy: `copy ${root}\\a.ts ${root}\\b.ts D:\\outside`,
+  };
+  const call = toolCall("a", "bash", args);
+  recorder.record({
+    type: "message_end",
+    agentId: "0",
+    message: calls(call),
+    usage: UNKNOWN_USAGE,
+    finishReason: "tool_calls",
+  });
+  recorder.record({
+    type: "tool_start",
+    agentId: "0",
+    callId: "a",
+    name: "bash",
+    args: call.function.arguments,
+  });
+  recorder.close();
+  const { records } = await readLog(file);
+  const expected = JSON.stringify({
+    command: 'type "./src/a.ts"\ncd "."',
+    content: "./a.ts\nnext\t./b.ts\tcol",
+    path: "./my dir/a.ts",
+    copy: "copy ./a.ts ./b.ts D:\\outside",
+  });
+  expect(records[1]?.data).toMatchObject({
+    message: { tool_calls: [{ function: { arguments: expected } }] },
+  });
+  expect(records[2]?.data).toMatchObject({ args: expected });
+});
+
+test("bare workspace roots next to markup and punctuation preserve sibling names", async () => {
+  const { recorder, file } = setup({ root: "/tmp/repo" });
+  recorder.record({
+    type: "tool_end",
+    agentId: "0",
+    callId: "a",
+    content:
+      "`/tmp/repo` [/tmp/repo] <dir>/tmp/repo</dir> {/tmp/repo} /tmp/repo. /tmp/repo.git /tmp/repo-other",
+  });
+  recorder.close();
+  expect((await readLog(file)).records[1]?.data).toMatchObject({
+    content: "`.` [.] <dir>.</dir> {.} .. /tmp/repo.git /tmp/repo-other",
+  });
+});

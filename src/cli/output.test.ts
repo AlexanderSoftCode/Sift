@@ -199,3 +199,15 @@ test("log redaction covers literal and JSON-escaped secrets registered during a 
   expect(out.scrubLog(args)).toBe('{"command":"[redacted]"}');
   expect(out.scrubLog(secret)).toBe("[redacted]");
 });
+
+test("log redaction matches the longest secret across literal and escaped forms", () => {
+  const out = new Output(new MemoryStream(), new MemoryStream());
+  const shorter = 'aaaa"bbbb';
+  const longer = 'prefix_aaaa\\"bbbb';
+  out.redact(shorter);
+  out.redact(longer);
+  expect(out.scrubLog(longer)).toBe("[redacted]");
+  expect(out.scrubLog(JSON.stringify({ shorter, longer }))).toBe(
+    '{"shorter":"[redacted]","longer":"[redacted]"}',
+  );
+});

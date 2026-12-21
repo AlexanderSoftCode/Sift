@@ -18,6 +18,8 @@ export interface OutputStream {
 
 export class Output {
   private redactions: string[] = [];
+  private readonly logRedactions: string[] = [];
+  onWarning?: (message: string) => void;
 
   constructor(
     private readonly stdout: OutputStream,
@@ -31,16 +33,22 @@ export class Output {
   redact(secret: string): void {
     if (secret.length >= MIN_REDACTED_CHARS && !this.redactions.includes(secret)) {
       this.redactions.push(secret);
+      this.logRedactions.push(secret);
+      const escaped = JSON.stringify(secret).slice(1, -1);
+      if (escaped !== secret) this.logRedactions.push(escaped);
+      this.logRedactions.sort((a, b) => b.length - a.length);
       this.redactions.sort((a, b) => b.length - a.length);
     }
   }
 
   scrubLog(text: string): string {
-    for (const secret of this.redactions) {
-      const escaped = JSON.stringify(secret).slice(1, -1);
-      if (escaped !== secret) text = text.replaceAll(escaped, "[redacted]");
-    }
-    return this.scrub(text);
+    for (const secret of this.logRedactions) text = text.replaceAll(secret, "[redacted]");
+    return text;
+  }
+
+  warn(message: string) {
+    if (this.onWarning) this.onWarning(message);
+    else this.info(`sift: warning: ${message}`);
   }
 
   get redactionOverlap() {

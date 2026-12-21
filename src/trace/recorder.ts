@@ -48,7 +48,7 @@ export function createRecorder(opts: Options): Recorder {
   function fail() {
     if (failed) return;
     failed = true;
-    opts.warn("sift: warning: could not write event log, recording stopped");
+    opts.warn("could not write event log, recording stopped");
   }
 
   const write = opts.write ?? writeSync;
@@ -179,19 +179,27 @@ function workspaceScrubber(root: string) {
   const paths = windows ? path.win32 : path.posix;
   if (root === paths.parse(root).root)
     return (text: string) => text.replaceAll(`Workspace: ${root}\n`, "Workspace: .\n");
-  const forms = new Set([root, JSON.stringify(root).slice(1, -1)]);
+  const escaped = JSON.stringify(root).slice(1, -1);
+  const forms = new Set([escaped, root]);
   if (windows) forms.add(root.replaceAll("\\", "/"));
   const pattern = Array.from(forms, (form) => RegExp.escape(form)).join("|");
-  const suffix = windows ? String.raw`([\\/][^\s"']*)?` : "";
-  const prefix = new RegExp(
-    String.raw`(?:${pattern})(?=$|[\\/\s"'),;:])${suffix}`,
-    windows ? "gi" : "g",
-  );
-  return (text: string) => {
-    if (!windows) return text.replace(prefix, ".");
-    return text.replace(
-      prefix,
-      (_match, tail: string | undefined) => `.${(tail ?? "").replace(/\\\\?/g, "/")}`,
-    );
-  };
+  const boundary = String.raw`(?=$|[\\/\s"'\x60()\[\]{}<>,;:!?#]|\.(?![\w.-]))`;
+  // In serialized arguments only a doubled backslash is a separator.
+  // A single one may introduce an escaped quote, newline or tab.
+  const prefix = new RegExp(`(?:${pattern})${boundary}`, windows ? "gi" : "g");
+  if (!windows) return (text: string) => text.replace(prefix, ".");
+  const encodedRoot = RegExp.escape(escaped) + boundary;
+  const quoted = new RegExp(String.raw`(?<=")${encodedRoot}((?:\\\\|[^\\":])*)`, "gi");
+  const unquoted = new RegExp(String.raw`${encodedRoot}((?:\\\\|[^\\"\s])*)`, "gi");
+  const normalize = (_match: string, tail: string) => `.${tail.replaceAll("\\\\", "/")}`;
+  const native = new RegExp(RegExp.escape(root) + boundary + String.raw`([\\/][^\s"']*)?`, "gi");
+  return (text: string) =>
+    text
+      .replace(quoted, normalize)
+      .replace(unquoted, normalize)
+      .replace(
+        native,
+        (_match, tail: string | undefined) => `.${(tail ?? "").replaceAll("\\", "/")}`,
+      )
+      .replace(prefix, ".");
 }
