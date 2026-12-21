@@ -12,15 +12,18 @@ const MAX_ARG_CHARS = 120;
 const MIN_REDACTED_CHARS = 8;
 
 // Logged text holds JSON, which may write any character as \uXXXX and "/" as "\/".
-// Escaped forms come first so a trailing backslash is never left to escape a quote.
+// A secret JSON must escape makes raw and escaped forms overlap, so it gets only
+// its two exact forms, the escaped one first so no backslash is left behind.
 function logPattern(secret: string): RegExp {
+  const escaped = JSON.stringify(secret).slice(1, -1);
+  if (escaped !== secret) {
+    return new RegExp(`${RegExp.escape(escaped)}|${RegExp.escape(secret)}`, "g");
+  }
   let source = "";
   for (let i = 0; i < secret.length; i++) {
     const char = secret.charAt(i);
     const unit = secret.charCodeAt(i).toString(16).padStart(4, "0");
     const forms = [String.raw`\\u` + unit.replace(/[a-f]/g, (d) => `[${d}${d.toUpperCase()}]`)];
-    const escaped = JSON.stringify(char).slice(1, -1);
-    if (escaped !== char) forms.push(RegExp.escape(escaped));
     if (char === "/") forms.push(String.raw`\\/`);
     forms.push(RegExp.escape(char));
     source += `(?:${forms.join("|")})`;

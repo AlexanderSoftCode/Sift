@@ -233,3 +233,16 @@ test("a redacted secret ending in a backslash leaves the JSON around it valid", 
   const args = JSON.stringify({ k: "token-ends-with\\", next: "x" });
   expect(JSON.parse(out.scrubLog(args))).toEqual({ k: "[redacted]", next: "x" });
 });
+
+test("a secret JSON must escape matches only its exact forms, without backtracking", () => {
+  const out = new Output(new MemoryStream(), new MemoryStream());
+  const backslashes = `${"\\".repeat(32)}x`;
+  const control = `${"\u0001".repeat(20)}x`;
+  out.redact(backslashes);
+  out.redact(control);
+  const nearMisses = `${"\\".repeat(48)}y ${"\\u0001".repeat(30)}y`;
+  expect(out.scrubLog(nearMisses)).toBe(nearMisses);
+  expect(out.scrubLog(JSON.stringify({ a: backslashes, b: control }))).toBe(
+    '{"a":"[redacted]","b":"[redacted]"}',
+  );
+});
