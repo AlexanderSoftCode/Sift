@@ -53,13 +53,15 @@ export function createRecorder(opts: Options): Recorder {
 
   const write = opts.write ?? writeSync;
   const relative = workspaceScrubber(opts.root);
-  function scrub(text: string) {
-    return relative(opts.scrub(text));
+  function scrub(text: string, wholePath = false) {
+    return relative(opts.scrub(text), wholePath);
   }
 
   function append(record: LogRecord) {
-    const json = JSON.stringify(record, (_key, value: unknown) => {
-      if (typeof value === "string") return scrub(value);
+    const json = JSON.stringify(record, (key, value: unknown) => {
+      if (typeof value === "string") {
+        return key === "args" || key === "arguments" ? scrubArguments(value, scrub) : scrub(value);
+      }
       // Provider-owned JSON may contain arbitrary keys as well as string values.
       if (value && typeof value === "object" && !Array.isArray(value)) {
         const entries = Object.entries(value);
@@ -174,32 +176,73 @@ export function createRecorder(opts: Options): Recorder {
   };
 }
 
+// Re-encoding a whole arguments object would round large integers, discard
+// duplicate keys and change whitespace. Only replace affected string tokens.
+function scrubArguments(source: string, scrub: (text: string, wholePath?: boolean) => string) {
+  let pathValue = false;
+  let end = 0;
+  let result = "";
+  // Leave a partial escape outside the token if the stream ended mid-string.
+  const strings = /"(?:\\u[\da-fA-F]{4}|\\[^u]|[^"\\])*(")?/g;
+  for (const token of source.matchAll(strings)) {
+    const complete = token[1] !== undefined;
+    const gap = source.slice(end, token.index);
+    result += scrub(gap);
+    end = token.index + token[0].length;
+    let decoded: string;
+    try {
+      decoded = JSON.parse(complete ? token[0] : `${token[0]}"`);
+    } catch {
+      result += scrub(token[0]);
+      pathValue = false;
+      continue;
+    }
+    const clean = scrub(decoded, pathValue && gap.trim() === ":");
+    if (clean === decoded) result += token[0];
+    else {
+      const encoded = JSON.stringify(clean);
+      result += complete ? encoded : encoded.slice(0, -1);
+    }
+    pathValue = decoded === "path";
+  }
+  return result + scrub(source.slice(end));
+}
+
 function workspaceScrubber(root: string) {
   const windows = path.win32.isAbsolute(root) && !path.posix.isAbsolute(root);
   const paths = windows ? path.win32 : path.posix;
   if (root === paths.parse(root).root)
     return (text: string) => text.replaceAll(`Workspace: ${root}\n`, "Workspace: .\n");
-  const escaped = JSON.stringify(root).slice(1, -1);
-  const forms = new Set([escaped, root]);
-  if (windows) forms.add(root.replaceAll("\\", "/"));
-  const pattern = Array.from(forms, (form) => RegExp.escape(form)).join("|");
-  const boundary = String.raw`(?=$|[\\/\s"'\x60()\[\]{}<>,;:!?#]|\.(?![\w.-]))`;
-  // In serialized arguments only a doubled backslash is a separator.
-  // A single one may introduce an escaped quote, newline or tab.
-  const prefix = new RegExp(`(?:${pattern})${boundary}`, windows ? "gi" : "g");
-  if (!windows) return (text: string) => text.replace(prefix, ".");
-  const encodedRoot = RegExp.escape(escaped) + boundary;
-  const quoted = new RegExp(String.raw`(?<=")${encodedRoot}((?:\\\\|[^\\":])*)`, "gi");
-  const unquoted = new RegExp(String.raw`${encodedRoot}((?:\\\\|[^\\"\s])*)`, "gi");
-  const normalize = (_match: string, tail: string) => `.${tail.replaceAll("\\\\", "/")}`;
-  const native = new RegExp(RegExp.escape(root) + boundary + String.raw`([\\/][^\s"']*)?`, "gi");
-  return (text: string) =>
-    text
-      .replace(quoted, normalize)
-      .replace(unquoted, normalize)
-      .replace(
-        native,
-        (_match, tail: string | undefined) => `.${(tail ?? "").replaceAll("\\", "/")}`,
-      )
-      .replace(prefix, ".");
+  const pattern = windows
+    ? root
+        .split("\\")
+        .map((part) => RegExp.escape(part))
+        .join("[\\\\/]")
+    : RegExp.escape(root);
+  const before = String.raw`(?<![^\s"'\x60()\[\]{}<>,;:=])`;
+  const after = String.raw`(?=$|[\\/\s"'\x60()\[\]{}<>,;:!?#]|\.(?![\w.-]))`;
+  const prefix = new RegExp(before + pattern + after, windows ? "gi" : "g");
+  return (text: string, wholePath = false) => {
+    if (!windows) return text.replace(prefix, ".");
+    let result = "";
+    let end = 0;
+    for (const match of text.matchAll(prefix)) {
+      if (match.index < end) continue;
+      result += `${text.slice(end, match.index)}.`;
+      end = match.index + match[0].length;
+      if (text[end] !== "\\" && text[end] !== "/") continue;
+      const quote = text[match.index - 1];
+      const closing = quote === '"' || quote === "'" ? text.indexOf(quote, end) : -1;
+      // Only a path field or an explicitly quoted path can contain spaces.
+      const tail =
+        wholePath && match.index === 0
+          ? text.length
+          : closing !== -1
+            ? closing
+            : end + (text.slice(end).match(/^[^\s"',;()[\]{}<>|]+/)?.[0].length ?? 0);
+      result += text.slice(end, tail).replaceAll("\\", "/");
+      end = tail;
+    }
+    return result + text.slice(end);
+  };
 }
