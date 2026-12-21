@@ -11,6 +11,23 @@ const KEY_ARG: Readonly<Record<string, string>> = {
 const MAX_ARG_CHARS = 120;
 const MIN_REDACTED_CHARS = 8;
 
+// Logged text holds JSON, which may write any character as \uXXXX and "/" as "\/".
+// Escaped forms come first so a trailing backslash is never left to escape a quote.
+function logPattern(secret: string): RegExp {
+  let source = "";
+  for (let i = 0; i < secret.length; i++) {
+    const char = secret.charAt(i);
+    const unit = secret.charCodeAt(i).toString(16).padStart(4, "0");
+    const forms = [String.raw`\\u` + unit.replace(/[a-f]/g, (d) => `[${d}${d.toUpperCase()}]`)];
+    const escaped = JSON.stringify(char).slice(1, -1);
+    if (escaped !== char) forms.push(RegExp.escape(escaped));
+    if (char === "/") forms.push(String.raw`\\/`);
+    forms.push(RegExp.escape(char));
+    source += `(?:${forms.join("|")})`;
+  }
+  return new RegExp(source, "g");
+}
+
 export interface OutputStream {
   write(chunk: string, callback?: (err?: Error | null) => void): boolean;
   on(event: "error", listener: (err: Error) => void): unknown;
@@ -18,7 +35,7 @@ export interface OutputStream {
 
 export class Output {
   private redactions: string[] = [];
-  private readonly logRedactions: string[] = [];
+  private logRedactions: RegExp[] = [];
   onWarning?: (message: string) => void;
 
   constructor(
@@ -33,16 +50,13 @@ export class Output {
   redact(secret: string): void {
     if (secret.length >= MIN_REDACTED_CHARS && !this.redactions.includes(secret)) {
       this.redactions.push(secret);
-      this.logRedactions.push(secret);
-      const escaped = JSON.stringify(secret).slice(1, -1);
-      if (escaped !== secret) this.logRedactions.push(escaped);
-      this.logRedactions.sort((a, b) => b.length - a.length);
       this.redactions.sort((a, b) => b.length - a.length);
+      this.logRedactions = this.redactions.map(logPattern);
     }
   }
 
   scrubLog(text: string): string {
-    for (const secret of this.logRedactions) text = text.replaceAll(secret, "[redacted]");
+    for (const pattern of this.logRedactions) text = text.replace(pattern, "[redacted]");
     return text;
   }
 

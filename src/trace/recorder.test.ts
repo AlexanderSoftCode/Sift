@@ -27,7 +27,6 @@ function setup(overrides: Partial<Parameters<typeof createRecorder>[0]> = {}) {
   let tick = 100;
   const recorder = createRecorder({
     dir,
-    root: dir,
     tools: [],
     now: () => new Date("2026-01-02T03:04:05.006Z"),
     monotonic: () => (tick += 0.25),
@@ -184,13 +183,14 @@ test("use only absolute XDG state directories", () => {
   expect(runsDir({ XDG_STATE_HOME: dir })).toBe(path.join(dir, "sift", "runs"));
 });
 
-test("workspace paths are relative without rewriting sibling directories or storing change snapshots", async () => {
+test("tool output keeps absolute paths and file-change snapshots are dropped", async () => {
   const { recorder, file } = setup();
+  const content = `${path.join(dir, "src", "a.ts")} ${dir}-other`;
   recorder.record({
     type: "tool_end",
     agentId: "0",
     callId: "a",
-    content: `${path.join(dir, "src", "a.ts")} ${dir}-other`,
+    content,
     change: {
       path: "src/a.ts",
       absPath: path.join(dir, "src", "a.ts"),
@@ -203,27 +203,7 @@ test("workspace paths are relative without rewriting sibling directories or stor
   const raw = await Bun.file(file).text();
   expect(raw).not.toContain("private");
   const { records } = await readLog(file);
-  expect(records[1]?.data).toEqual({ callId: "a", content: `./src/a.ts ${dir}-other` });
-});
-
-test("Windows workspace paths in text and serialized arguments use forward slashes", async () => {
-  const root = "C:\\work\\repo";
-  const { recorder, file } = setup({ root });
-  const name = "read_file";
-  const args = JSON.stringify({ path: `${root}\\src\\a.ts`, content: "sentence.\nnext" });
-  recorder.record({ type: "tool_start", agentId: "0", callId: "a", name, args });
-  recorder.record({
-    type: "tool_end",
-    agentId: "0",
-    callId: "a",
-    content: "C:\\work\\repo\\src\\a.ts",
-  });
-  recorder.close();
-  const { records } = await readLog(file);
-  expect(records[1]?.data).toMatchObject({
-    args: JSON.stringify({ path: "./src/a.ts", content: "sentence.\nnext" }),
-  });
-  expect(records[2]?.data).toMatchObject({ content: "./src/a.ts" });
+  expect(records[1]?.data).toEqual({ callId: "a", content });
 });
 
 test("invalid UTF-8 in a complete line is corruption, not replacement text", async () => {
@@ -236,132 +216,55 @@ test("invalid UTF-8 in a complete line is corruption, not replacement text", asy
   await expect(readLog(file)).rejects.toThrow("line 1");
 });
 
-test("quoted Windows paths preserve adjacent JSON escapes in both call records", async () => {
-  const root = "C:\\work\\repo";
-  const { recorder, file } = setup({ root });
-  const args = {
-    command: `type "${root}\\src\\a.ts"\ncd "${root}"`,
-    content: `${root}\\a.ts\nnext\t${root}\\b.ts\tcol`,
-    path: `${root}\\my dir\\a.ts`,
-    copy: `copy ${root}\\a.ts ${root}\\b.ts D:\\outside`,
-  };
-  const call = toolCall("a", "bash", args);
+test("arguments and output are logged byte for byte except for escaped credentials", async () => {
+  const { recorder, file, out } = setup();
+  out.redact("test-token");
+  const args = String.raw`{ "command": "C:\\work\\repo\\bin\\rg.exe \\d+ \"C:\\work\\repo\\src\\a.ts\"&&C:\\work\\repo\\test.cmd", "id": 9007199254740993, "id": 1e3, "other": "\u0041\/b", "auth": "test-\u0074oken" }`;
+  const expected = args.replace(String.raw`test-\u0074oken`, "[redacted]");
+  const content = String.raw`{"cwd":"C:\\work\\repo","token":"test-\u0074ok\u0065n"}`;
   recorder.record({
     type: "message_end",
     agentId: "0",
-    message: calls(call),
+    message: {
+      ...calls({ id: "a", type: "function", function: { name: "bash", arguments: args } }),
+      responsesItems: [{ type: "function_call", arguments: args }],
+    },
     usage: UNKNOWN_USAGE,
     finishReason: "tool_calls",
   });
+  recorder.record({ type: "tool_start", agentId: "0", name: "bash", callId: "a", args });
+  recorder.record({ type: "tool_end", agentId: "0", callId: "a", content });
+  recorder.close();
+  const { records } = await readLog(file);
+  expect(records[1]?.data).toMatchObject({
+    message: {
+      tool_calls: [{ function: { arguments: expected } }],
+      responsesItems: [{ arguments: expected }],
+    },
+  });
+  expect(records[2]?.data).toMatchObject({ args: expected });
+  expect(records[3]?.data).toMatchObject({
+    content: String.raw`{"cwd":"C:\\work\\repo","token":"[redacted]"}`,
+  });
+});
+
+test("escaped credentials are redacted in malformed and unfinished arguments", async () => {
+  const { recorder, file, out } = setup();
+  out.redact("test-token");
+  const malformed = String.raw`{"a":"C:\Users\user","auth":"test-\u0074oken"}`;
+  const unfinished = String.raw`{"command":"rg test-\u0074oken \u00`;
+  recorder.record({ type: "tool_start", agentId: "0", name: "bash", callId: "a", args: malformed });
   recorder.record({
     type: "tool_start",
     agentId: "0",
-    callId: "a",
     name: "bash",
-    args: call.function.arguments,
-  });
-  recorder.close();
-  const { records } = await readLog(file);
-  const expected = JSON.stringify({
-    command: 'type "./src/a.ts"\ncd "."',
-    content: "./a.ts\nnext\t./b.ts\tcol",
-    path: "./my dir/a.ts",
-    copy: "copy ./a.ts ./b.ts D:\\outside",
-  });
-  expect(records[1]?.data).toMatchObject({
-    message: { tool_calls: [{ function: { arguments: expected } }] },
-  });
-  expect(records[2]?.data).toMatchObject({ args: expected });
-});
-
-test("bare workspace roots next to markup and punctuation preserve sibling names", async () => {
-  const { recorder, file } = setup({ root: "/tmp/repo" });
-  recorder.record({
-    type: "tool_end",
-    agentId: "0",
-    callId: "a",
-    content:
-      "`/tmp/repo` [/tmp/repo] <dir>/tmp/repo</dir> {/tmp/repo} /tmp/repo. /tmp/repo.git /tmp/repo-other",
-  });
-  recorder.close();
-  expect((await readLog(file)).records[1]?.data).toMatchObject({
-    content: "`.` [.] <dir>.</dir> {.} .. /tmp/repo.git /tmp/repo-other",
-  });
-});
-
-test("workspace replacement leaves outside paths, URLs and Windows command syntax alone", async () => {
-  const { recorder, file } = setup({ root: "C:\\work\\repo" });
-  const args = JSON.stringify({
-    command: "C:\\work\\repo\\bin\\rg.exe \\d+ src\\main.ts \\\\server\\share",
-    text: "C:\\work\\repo. Use a\\b.",
-    copy: 'copy "C:\\work\\repo\\my dir\\a" D:\\outside',
-    list: "set PATH=C:\\work\\repo\\bin;D:\\outside\\bin",
-    other: "dir=(C:\\work\\repo),other\\path",
-  });
-  recorder.record({ type: "tool_start", agentId: "0", name: "bash", callId: "a", args });
-  recorder.record({
-    type: "tool_end",
-    agentId: "0",
-    callId: "a",
-    content: "PATH=C:\\work\\repo\\bin;D:\\outside\\bin",
+    callId: "b",
+    args: unfinished,
   });
   recorder.close();
   const { records } = await readLog(file);
   expect(records[1]?.data).toMatchObject({
-    args: JSON.stringify({
-      command: "./bin/rg.exe \\d+ src\\main.ts \\\\server\\share",
-      text: ".. Use a\\b.",
-      copy: 'copy "./my dir/a" D:\\outside',
-      list: "set PATH=./bin;D:\\outside\\bin",
-      other: "dir=(.),other\\path",
-    }),
+    args: String.raw`{"a":"C:\Users\user","auth":"[redacted]"}`,
   });
-  expect(records[2]?.data).toMatchObject({ content: "PATH=./bin;D:\\outside\\bin" });
-});
-
-test("a workspace suffix in another path or URL does not identify the workspace", async () => {
-  const { recorder, file } = setup({ root: "/tmp/repo" });
-  const outside = "/var/backups/tmp/repo/a.ts https://example.com/tmp/repo";
-  recorder.record({
-    type: "tool_end",
-    agentId: "0",
-    callId: "a",
-    content: `${outside} /tmp/repo/a.ts`,
-  });
-  recorder.close();
-  expect((await readLog(file)).records[1]?.data).toMatchObject({ content: `${outside} ./a.ts` });
-});
-
-test("rewrite JSON string tokens without reformatting other arguments or rounding numbers", async () => {
-  const { recorder, file, out } = setup({ root: "/tmp/repo" });
-  out.redact("test-token");
-  const args =
-    '{ "path": "\\/tmp\\/repo\\/a", "id": 9007199254740993, "id": 1e3, "other": "\\u0041", "nested": [{"test-\\u0074oken":"test-\\u0074oken"}] }';
-  const expected =
-    '{ "path": "./a", "id": 9007199254740993, "id": 1e3, "other": "\\u0041", "nested": [{"[redacted]":"[redacted]"}] }';
-  recorder.record({
-    type: "message_end",
-    agentId: "0",
-    message: { ...text(""), responsesItems: [{ type: "function_call", arguments: args }] },
-    usage: UNKNOWN_USAGE,
-    finishReason: "tool_calls",
-  });
-  recorder.record({ type: "tool_start", agentId: "0", name: "read_file", callId: "a", args });
-  recorder.close();
-  const { records } = await readLog(file);
-  expect(records[1]?.data).toMatchObject({
-    message: { responsesItems: [{ arguments: expected }] },
-  });
-  expect(records[2]?.data).toMatchObject({ args: expected });
-});
-
-test("an unfinished argument string still hides its workspace and credential", async () => {
-  const { recorder, file, out } = setup({ root: "C:\\work\\repo" });
-  out.redact("test-token");
-  const args = '{"command":"C:\\\\work\\\\repo\\\\rg.exe test-\\u0074oken \\u00';
-  recorder.record({ type: "tool_start", agentId: "0", name: "bash", callId: "a", args });
-  recorder.close();
-  expect((await readLog(file)).records[1]?.data).toMatchObject({
-    args: '{"command":"./rg.exe [redacted] \\u00',
-  });
+  expect(records[2]?.data).toMatchObject({ args: String.raw`{"command":"rg [redacted] \u00` });
 });

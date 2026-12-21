@@ -604,7 +604,8 @@ describe("event log", () => {
     const log = await onlyLog();
     expect(log).not.toContain(KEY);
     expect(log).toContain("[redacted]");
-    expect(log).not.toContain(root);
+    const start = JSON.parse(log.split("\n")[0] ?? "");
+    expect(start.data.messages).toEqual(result.provider?.requests[0]?.messages);
     expect(log).toContain('"type":"tool_end"');
   });
 

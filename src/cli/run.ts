@@ -274,7 +274,6 @@ async function prepareCommon(
 
   const recorder = createRecorder({
     dir: runsDir(opts.env),
-    root: ws.root,
     tools: registry.definitions,
     now: opts.now,
     scrub: (text) => out.scrubLog(text),

@@ -211,3 +211,25 @@ test("log redaction matches the longest secret across literal and escaped forms"
     '{"shorter":"[redacted]","longer":"[redacted]"}',
   );
 });
+
+test("log redaction matches a secret whose characters use any JSON escape", () => {
+  const out = new Output(new MemoryStream(), new MemoryStream());
+  const secret = "sk-te/st0123456789";
+  out.redact(secret);
+  const unicode = [...secret].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  for (const form of [
+    String.raw`sk-\u0074e/st0123456789`,
+    String.raw`s\u006B-te/st0123456789`,
+    String.raw`sk-te\/st0123456789`,
+    unicode.join(""),
+  ]) {
+    expect(out.scrubLog(`{"auth":"${form}"}`)).toBe('{"auth":"[redacted]"}');
+  }
+});
+
+test("a redacted secret ending in a backslash leaves the JSON around it valid", () => {
+  const out = new Output(new MemoryStream(), new MemoryStream());
+  out.redact("token-ends-with\\");
+  const args = JSON.stringify({ k: "token-ends-with\\", next: "x" });
+  expect(JSON.parse(out.scrubLog(args))).toEqual({ k: "[redacted]", next: "x" });
+});
