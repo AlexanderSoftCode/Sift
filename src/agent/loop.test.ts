@@ -6,15 +6,9 @@ import path from "node:path";
 import { z } from "zod";
 import { LocalExecutor } from "../exec/local";
 import { APIError } from "../provider/errors";
-import {
-  calls,
-  NO_USAGE,
-  type Script,
-  ScriptedProvider,
-  text,
-  toolCall,
-} from "../provider/scripted";
+import { calls, type Script, ScriptedProvider, text, toolCall } from "../provider/scripted";
 import type { Message, Provider, ProviderEvent, Usage } from "../provider/types";
+import { callUsage, UNKNOWN_USAGE } from "../provider/types";
 import { ToolError } from "../tools/errors";
 import { createTools } from "../tools/index";
 import { ReadTracker } from "../tools/read_tracker";
@@ -67,7 +61,7 @@ async function settle(): Promise<void> {
 }
 
 function usage(inputTokens: number, outputTokens: number, cacheReadTokens = 0): Usage {
-  return { inputTokens, outputTokens, cacheReadTokens };
+  return callUsage({ inputTokens, outputTokens, cacheReadTokens });
 }
 
 function toolMsg(id: string, content: string): Message {
@@ -289,7 +283,7 @@ describe("runAgent: acceptance", () => {
     expect(await Bun.file(path.join(tmp, "src", "greet.ts")).text()).toBe(
       'export const greeting = "hello";\n',
     );
-    expect(result.usage).toEqual(usage(1010, 56, 710));
+    expect(result.usage).toEqual({ ...usage(1010, 56, 710), calls: 5 });
 
     const m = result.messages;
     expect(m.length).toBe(2 + 4 * 2 + 1);
@@ -1030,7 +1024,7 @@ describe("runAgent: cancel", () => {
 
     expect(closed).toBe(true);
     expect(result.kind).toBe("cancelled");
-    expect(result.usage).toEqual(NO_USAGE);
+    expect(result.usage).toEqual(UNKNOWN_USAGE);
     expect(result.messages).toEqual([SYSTEM, USER, text("Hel")]);
     expect(types(events)).toEqual([
       "agent_start",
@@ -1086,6 +1080,7 @@ describe("runAgent: cancel", () => {
 
     expect(result.kind).toBe("cancelled");
     expect(provider.requests.length).toBe(0);
+    expect(result.usage).toMatchObject({ calls: 0, unknownCalls: 0 });
     expect(result.messages).toEqual([SYSTEM, USER]);
     expect(types(events)).toEqual(["agent_start", "turn_start", "turn_end", "agent_end"]);
   });
@@ -1156,8 +1151,8 @@ describe("runAgent: provider errors", () => {
   test("a stream that yields done twice ends as error/provider and appends nothing", async () => {
     const events: AgentEvent[] = [];
     const provider = bufferedProvider([
-      { type: "done", message: text("first"), finishReason: "stop", usage: NO_USAGE },
-      { type: "done", message: text("second"), finishReason: "stop", usage: NO_USAGE },
+      { type: "done", message: text("first"), finishReason: "stop", usage: UNKNOWN_USAGE },
+      { type: "done", message: text("second"), finishReason: "stop", usage: UNKNOWN_USAGE },
     ]);
 
     const result = await runAgent({
@@ -1176,7 +1171,7 @@ describe("runAgent: provider errors", () => {
   test("a stream that yields text_delta after done ends as error/provider", async () => {
     const events: AgentEvent[] = [];
     const provider = bufferedProvider([
-      { type: "done", message: text("first"), finishReason: "stop", usage: NO_USAGE },
+      { type: "done", message: text("first"), finishReason: "stop", usage: UNKNOWN_USAGE },
       { type: "text_delta", text: "stray" },
     ]);
 
@@ -1218,7 +1213,7 @@ describe("runAgent: events and ids", () => {
       { reply: calls(toolCall("c1", "echo", { v: "a" })), usage: usage(10, 2, 0) },
       { reply: text("ok"), usage: usage(20, 3, 8), finishReason: "stop" },
     ]);
-    expect(result.usage).toEqual(usage(30, 5, 8));
+    expect(result.usage).toEqual({ ...usage(30, 5, 8), calls: 2 });
     const ends = events.flatMap((e) => (e.type === "turn_end" ? [[e.turn, e.usage]] : []));
     expect(ends).toEqual([
       [1, usage(10, 2, 0)],
@@ -1232,11 +1227,11 @@ describe("runAgent: events and ids", () => {
     expect(msgEnds[1]?.message).toEqual(text("ok"));
   });
 
-  test("a failed model call reports zero usage on its turn_end", async () => {
+  test("a failed model call reports unknown usage on its turn_end", async () => {
     const { result, events } = await run([{ error: new Error("x") }]);
-    expect(result.usage).toEqual(NO_USAGE);
+    expect(result.usage).toEqual(UNKNOWN_USAGE);
     const end = events.find((e) => e.type === "turn_end");
-    expect(end).toMatchObject({ turn: 1, usage: NO_USAGE });
+    expect(end).toMatchObject({ turn: 1, usage: UNKNOWN_USAGE });
   });
 
   test("agent_end carries the same result runAgent returns", async () => {

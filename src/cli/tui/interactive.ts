@@ -1,26 +1,26 @@
 import os from "node:os";
 import path from "node:path";
+import type { Defaults } from "../defaults";
 import { type CancelSignal, EXIT, SIGNAL_NUMBERS, type SignalSource } from "../exit";
 import type { Output } from "../output";
-import type { Defaults } from "../defaults";
 import type { ProviderSet } from "../providers";
-import { SelectionMenu } from "./selection";
 import type { Session } from "../session";
 import {
+  cacheHitRate,
   createEditorState,
   createPasteState,
   type EditorState,
   type FooterMeta,
-  formatTokens,
   type KeyEvent,
   parseKeys,
   reduceEditor,
-  renderPromptArea,
   renderFooter,
+  renderPromptArea,
   SLASH_COMMANDS,
 } from "./editor";
 import { sanitizeText } from "./markdown";
 import { MainScreen, type TerminalOutput } from "./screen";
+import { SelectionMenu } from "./selection";
 import { ansi, fileLink, truncateEnd } from "./theme";
 import { formatElapsed, type Tone, Transcript } from "./transcript";
 import { createTurnView, describeTurnEnd } from "./turn";
@@ -242,17 +242,28 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
         break;
       case "usage": {
         const { usage } = session;
-        const pct =
-          usage.inputTokens > 0
-            ? Math.min(100, Math.round((usage.cacheReadTokens / usage.inputTokens) * 100))
-            : 0;
+        if (!usage.calls) {
+          transcript.push({
+            kind: "block",
+            lines: [ansi.bold("Session usage"), ansi.muted("No model calls yet.")],
+          });
+          break;
+        }
+        const pct = cacheHitRate(usage);
+        const count = (key: keyof typeof usage.reported) => {
+          const reported = usage.reported[key];
+          if (!reported) return "unknown";
+          return usage[key].toLocaleString() + (reported === "partial" ? " (partial)" : "");
+        };
         transcript.push({
           kind: "block",
           lines: [
             ansi.bold("Session usage"),
-            `${ansi.muted("Input:")}  ${ansi.bright(formatTokens(usage.inputTokens))} (${usage.inputTokens.toLocaleString()})`,
-            `${ansi.muted("Output:")} ${ansi.bright(formatTokens(usage.outputTokens))} (${usage.outputTokens.toLocaleString()})`,
-            `${ansi.muted("Cached:")} ${ansi.green(`${pct}%`)} (${usage.cacheReadTokens.toLocaleString()} tokens)`,
+            `${ansi.muted("Input:")}  ${ansi.bright(count("inputTokens"))}`,
+            `${ansi.muted("Output:")} ${ansi.bright(count("outputTokens"))}`,
+            `${ansi.muted("Cache read:")} ${count("cacheReadTokens")}${pct === undefined ? "" : ansi.green(` (${pct}%)`)}`,
+            `${ansi.muted("Cache write:")} ${count("cacheWriteTokens")}`,
+            ...(usage.unknownCalls ? [`Calls without usage: ${usage.unknownCalls}`] : []),
           ],
         });
         break;

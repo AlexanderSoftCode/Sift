@@ -15,13 +15,17 @@ import type {
   ModelRequest,
   Provider,
   ProviderEvent,
+  TokenCounts,
   ToolCall,
 } from "./types";
+import { callUsage } from "./types";
 
-const ResponseUsageSchema = z.object({
+const ResponseUsageSchema = z.looseObject({
   input_tokens: z.number().nullish(),
   output_tokens: z.number().nullish(),
-  input_tokens_details: z.object({ cached_tokens: z.number().nullish() }).nullish(),
+  input_tokens_details: z
+    .looseObject({ cached_tokens: z.number().nullish(), cache_write_tokens: z.number().nullish() })
+    .nullish(),
 });
 type ResponseUsage = z.infer<typeof ResponseUsageSchema>;
 
@@ -34,11 +38,12 @@ const OutputItemEvent = z.object({
 });
 const ArgsDeltaEvent = z.object({ item_id: z.string(), delta: z.string() });
 const ArgsDoneEvent = z.object({ item_id: z.string(), arguments: z.string() });
-const CompletedEvent = z.object({
-  response: z.object({ usage: ResponseUsageSchema.nullish() }),
+const ResponseEvent = z.object({
+  response: z.object({ model: z.string().nullish(), usage: ResponseUsageSchema.nullish() }),
 });
 const IncompleteEvent = z.object({
   response: z.object({
+    model: z.string().nullish(),
     usage: ResponseUsageSchema.nullish(),
     incomplete_details: z.object({ reason: z.string().nullish() }).nullish(),
   }),
@@ -147,7 +152,23 @@ function createResponsesParser(): SSEParser {
   const items = new Map<number, unknown>();
   const pendingCalls = new Map<string, { callId?: string; args: string; hasDeltas: boolean }>();
   const toolCalls = new Map<number, ToolCall>();
-  let rawUsage: ResponseUsage | null | undefined;
+  let model: string | undefined;
+  let rawUsage: ResponseUsage | undefined;
+  let counts: Partial<TokenCounts> = {};
+
+  function recordResponse(response: z.infer<typeof ResponseEvent>["response"]) {
+    if (response.model) model = response.model;
+    const usage = response.usage;
+    if (!usage) return;
+    rawUsage = usage;
+    counts = {
+      inputTokens: usage.input_tokens ?? counts.inputTokens,
+      outputTokens: usage.output_tokens ?? counts.outputTokens,
+      cacheReadTokens: usage.input_tokens_details?.cached_tokens ?? counts.cacheReadTokens,
+      cacheWriteTokens: usage.input_tokens_details?.cache_write_tokens ?? counts.cacheWriteTokens,
+    };
+  }
+
   let finishReason: FinishReason | undefined;
 
   function appendRefusal(part: string, addPrefix: boolean): ProviderEvent[] {
@@ -175,6 +196,11 @@ function createResponsesParser(): SSEParser {
       }
       const { type } = envelope.data;
       switch (type) {
+        case "response.created": {
+          const created = ResponseEvent.safeParse(raw);
+          if (created.success) recordResponse(created.data.response);
+          return [];
+        }
         case "response.output_text.delta": {
           const event = parseEvent(type, DeltaEvent, raw);
           if (!event.delta) return [];
@@ -264,14 +290,14 @@ function createResponsesParser(): SSEParser {
           return [];
         }
         case "response.completed": {
-          const event = parseEvent(type, CompletedEvent, raw);
-          rawUsage = event.response.usage;
+          const event = parseEvent(type, ResponseEvent, raw);
+          recordResponse(event.response);
           finishReason = "stop";
           return "stop";
         }
         case "response.incomplete": {
           const event = parseEvent(type, IncompleteEvent, raw);
-          rawUsage = event.response.usage;
+          recordResponse(event.response);
           finishReason = incompleteFinishReason(event.response.incomplete_details?.reason);
           return "stop";
         }
@@ -326,11 +352,9 @@ function createResponsesParser(): SSEParser {
           ...(orderedItems.length > 0 ? { responsesItems: orderedItems } : {}),
         },
         finishReason: finalReason,
-        usage: {
-          inputTokens: rawUsage?.input_tokens ?? 0,
-          outputTokens: rawUsage?.output_tokens ?? 0,
-          cacheReadTokens: rawUsage?.input_tokens_details?.cached_tokens ?? 0,
-        },
+        model,
+        rawUsage,
+        usage: callUsage(counts),
       };
     },
   };

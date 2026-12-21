@@ -5,8 +5,8 @@ import type {
   Provider,
   ProviderEvent,
   ToolCall,
-  Usage,
 } from "../provider/types";
+import { addUsage, UNKNOWN_USAGE, ZERO_USAGE } from "../provider/types";
 import type { FileChange, ToolContext, ToolRegistry } from "../tools/registry";
 import type { AgentEvent, AgentEventBody, RunEnd, RunResult, ToolEndError } from "./events";
 import { FifoRwLock } from "./rwlock";
@@ -17,8 +17,6 @@ export const NOT_RUN = "[cancelled: not run]";
 export const INTERRUPTED = "[cancelled: interrupted while running]";
 
 const FILTERED: RunEnd = { kind: "error", reason: "content_filter" };
-
-const ZERO_USAGE: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
 
 export function truncatedResult(tool: string): string {
   return `error: ${tool}: not run: the reply reached the output token limit, so the arguments may be cut off; retry with smaller arguments`;
@@ -79,13 +77,17 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
 
     emit({ type: "turn_start", turn });
     let turnUsage = ZERO_USAGE;
-    const endTurn = () => emit({ type: "turn_end", turn, usage: turnUsage });
+    const endTurn = () => {
+      usage = addUsage(usage, turnUsage);
+      emit({ type: "turn_end", turn, usage: turnUsage });
+    };
 
     let text = "";
     let done: Extract<ProviderEvent, { type: "done" }> | undefined;
     let emitFailure: { readonly error: unknown } | undefined;
     try {
       if (!signal.aborted) {
+        turnUsage = UNKNOWN_USAGE;
         const req = { messages: [...messages], tools: registry.definitions };
         for await (const event of provider.stream(req, signal)) {
           if (signal.aborted) break;
@@ -122,13 +124,15 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
     }
 
     turnUsage = done.usage;
-    usage = addUsage(usage, done.usage);
+
     const message = withoutEmptyCalls(done.message);
     emit({
       type: "message_end",
       message,
       finishReason: done.finishReason,
       usage: done.usage,
+      model: done.model,
+      rawUsage: done.rawUsage,
     });
 
     const calls = message.tool_calls ?? [];
@@ -257,12 +261,4 @@ function emitCall(
     args: call.function.arguments,
   });
   emit({ type: "tool_end", callId: call.id, ...outcome });
-}
-
-function addUsage(a: Usage, b: Usage): Usage {
-  return {
-    inputTokens: a.inputTokens + b.inputTokens,
-    outputTokens: a.outputTokens + b.outputTokens,
-    cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
-  };
 }

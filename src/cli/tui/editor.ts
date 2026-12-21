@@ -683,14 +683,28 @@ function renderInputWithCursor(text: string, cursorCol: number): string {
 }
 
 export function formatUsageSummary(usage: Usage): string {
-  const total = usage.inputTokens + usage.outputTokens;
-  if (total === 0) return "ready · /help";
-  const parts = [`↑${formatTokens(usage.inputTokens)}`, `↓${formatTokens(usage.outputTokens)}`];
-  if (usage.inputTokens > 0 && usage.cacheReadTokens > 0) {
-    const pct = Math.min(100, Math.round((usage.cacheReadTokens / usage.inputTokens) * 100));
+  if (!usage.calls) return "ready · /help";
+  if (!usage.reported.inputTokens && !usage.reported.outputTokens) return "usage unknown";
+  const count = (key: "inputTokens" | "outputTokens") =>
+    usage.reported[key] ? formatTokens(usage[key]) : "?";
+  const parts = [`↑${count("inputTokens")}`, `↓${count("outputTokens")}`];
+  const pct = cacheHitRate(usage);
+  if (usage.reported.inputTokens === "partial" || usage.reported.outputTokens === "partial") {
+    parts.push("· partial");
+  } else if (pct !== undefined && usage.cacheReadTokens > 0) {
     parts.push(`· ${pct}% cached`);
   }
   return parts.join(" ");
+}
+
+export function cacheHitRate(usage: Usage): number | undefined {
+  if (
+    usage.reported.inputTokens !== true ||
+    usage.reported.cacheReadTokens !== true ||
+    !usage.inputTokens
+  )
+    return;
+  return Math.min(100, Math.round((usage.cacheReadTokens / usage.inputTokens) * 100));
 }
 
 export function formatTokens(n: number): string {

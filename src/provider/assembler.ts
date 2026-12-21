@@ -1,6 +1,13 @@
 import { z } from "zod";
 import { APIError } from "./errors";
-import type { AssistantMessage, FinishReason, ToolCall, Usage } from "./types";
+import {
+  type AssistantMessage,
+  type Completion,
+  callUsage,
+  type FinishReason,
+  type TokenCounts,
+  type ToolCall,
+} from "./types";
 
 const ToolCallDelta = z.object({
   index: z.number().nullish(),
@@ -15,6 +22,7 @@ const ToolCallDelta = z.object({
 type ToolCallDelta = z.infer<typeof ToolCallDelta>;
 
 const Chunk = z.object({
+  model: z.string().nullish(),
   choices: z
     .array(
       z.object({
@@ -30,10 +38,15 @@ const Chunk = z.object({
     )
     .nullish(),
   usage: z
-    .object({
+    .looseObject({
       prompt_tokens: z.number().nullish(),
       completion_tokens: z.number().nullish(),
-      prompt_tokens_details: z.object({ cached_tokens: z.number().nullish() }).nullish(),
+      prompt_tokens_details: z
+        .looseObject({
+          cached_tokens: z.number().nullish(),
+          cache_write_tokens: z.number().nullish(),
+        })
+        .nullish(),
       prompt_cache_hit_tokens: z.number().nullish(),
     })
     .nullish(),
@@ -43,12 +56,6 @@ interface PendingCall {
   id?: string;
   name?: string;
   arguments: string;
-}
-
-export interface Assembled {
-  readonly message: AssistantMessage;
-  readonly finishReason: FinishReason;
-  readonly usage: Usage;
 }
 
 export interface PushDelta {
@@ -64,7 +71,9 @@ export class StreamAssembler {
   private readonly byIndex = new Map<number, PendingCall>();
   private readonly byId = new Map<string, PendingCall>();
   private last?: PendingCall;
-  private usage: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
+  private model?: string;
+  private rawUsage?: Completion["rawUsage"];
+  private counts: Partial<TokenCounts> = {};
 
   push(raw: unknown): string | undefined {
     return this.pushDelta(raw).text;
@@ -91,15 +100,19 @@ export class StreamAssembler {
       if (choice.finish_reason) this.finishReason = toFinishReason(choice.finish_reason);
     }
 
+    if (chunk.model) this.model = chunk.model;
     const u = chunk.usage;
     if (u) {
-      this.usage = {
-        inputTokens: u.prompt_tokens ?? this.usage.inputTokens,
-        outputTokens: u.completion_tokens ?? this.usage.outputTokens,
+      this.rawUsage = u;
+      this.counts = {
+        inputTokens: u.prompt_tokens ?? this.counts.inputTokens,
+        outputTokens: u.completion_tokens ?? this.counts.outputTokens,
         cacheReadTokens:
           u.prompt_tokens_details?.cached_tokens ??
           u.prompt_cache_hit_tokens ??
-          this.usage.cacheReadTokens,
+          this.counts.cacheReadTokens,
+        cacheWriteTokens:
+          u.prompt_tokens_details?.cache_write_tokens ?? this.counts.cacheWriteTokens,
       };
     }
 
@@ -109,7 +122,7 @@ export class StreamAssembler {
     };
   }
 
-  finish(): Assembled {
+  finish(): Completion {
     if (!this.finishReason) {
       throw new APIError(
         "network",
@@ -134,7 +147,13 @@ export class StreamAssembler {
       ...(this.reasoning ? { reasoning_content: this.reasoning } : {}),
       ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
     };
-    return { message, finishReason: this.finishReason, usage: this.usage };
+    return {
+      message,
+      finishReason: this.finishReason,
+      usage: callUsage(this.counts),
+      model: this.model,
+      rawUsage: this.rawUsage,
+    };
   }
 
   private pushToolCall(tc: ToolCallDelta): void {

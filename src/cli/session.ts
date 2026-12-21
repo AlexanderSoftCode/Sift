@@ -1,6 +1,7 @@
 import type { AgentEvent, RunEnd } from "../agent/events";
 import { MAX_TURNS, runAgent } from "../agent/loop";
 import type { Message, Provider, Usage } from "../provider/types";
+import { addUsage, ZERO_USAGE } from "../provider/types";
 import { ReadTracker } from "../tools/read_tracker";
 import type { ToolRegistry } from "../tools/registry";
 import type { Workspace } from "../tools/workspace";
@@ -25,7 +26,7 @@ export class Session {
   private current: Selection;
   private switching = false;
   private provider: Provider;
-  private totals: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
+  private totals: Usage = ZERO_USAGE;
 
   constructor(private readonly opts: SessionOptions) {
     this.current = opts.initial;
@@ -133,12 +134,4 @@ export class Session {
       { role: "user", content },
     ];
   }
-}
-
-function addUsage(a: Usage, b: Usage): Usage {
-  return {
-    inputTokens: a.inputTokens + b.inputTokens,
-    outputTokens: a.outputTokens + b.outputTokens,
-    cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
-  };
 }

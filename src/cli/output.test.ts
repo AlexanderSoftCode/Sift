@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { AgentEvent, AgentEventBody } from "../agent/events";
 import type { AssistantMessage } from "../provider/types";
+import { UNKNOWN_USAGE } from "../provider/types";
 import { keyArg, Output, type OutputStream, Renderer } from "./output";
 import { MemoryStream } from "./test_streams";
 
@@ -17,7 +18,7 @@ function messageEnd(message: AssistantMessage): AgentEvent {
     type: "message_end",
     message,
     finishReason: message.tool_calls ? "tool_calls" : "stop",
-    usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 },
+    usage: UNKNOWN_USAGE,
   });
 }
 

@@ -45,10 +45,68 @@ export type AssistantMessage = Extract<Message, { role: "assistant" }>;
 
 export type FinishReason = "stop" | "tool_calls" | "length" | "content_filter" | "other";
 
-export interface Usage {
+export interface TokenCounts {
   readonly inputTokens: number;
   readonly outputTokens: number;
   readonly cacheReadTokens: number;
+  readonly cacheWriteTokens: number;
+}
+
+export interface Usage extends TokenCounts {
+  readonly calls: number;
+  readonly unknownCalls: number;
+  /** True when every call reported the field, false when none did. */
+  readonly reported: Readonly<Record<keyof TokenCounts, boolean | "partial">>;
+}
+
+export function callUsage(counts: Partial<TokenCounts>): Usage {
+  const reported = {
+    inputTokens: counts.inputTokens != null,
+    outputTokens: counts.outputTokens != null,
+    cacheReadTokens: counts.cacheReadTokens != null,
+    cacheWriteTokens: counts.cacheWriteTokens != null,
+  };
+  return {
+    inputTokens: counts.inputTokens ?? 0,
+    outputTokens: counts.outputTokens ?? 0,
+    cacheReadTokens: counts.cacheReadTokens ?? 0,
+    cacheWriteTokens: counts.cacheWriteTokens ?? 0,
+    reported,
+    calls: 1,
+    unknownCalls: Object.values(reported).some(Boolean) ? 0 : 1,
+  };
+}
+
+export const UNKNOWN_USAGE = callUsage({});
+export const ZERO_USAGE: Usage = { ...UNKNOWN_USAGE, calls: 0, unknownCalls: 0 };
+
+export function addUsage(a: Usage, b: Usage): Usage {
+  if (!a.calls) return b;
+  if (!b.calls) return a;
+  const coverage = (key: keyof TokenCounts) =>
+    a.reported[key] === b.reported[key] ? a.reported[key] : "partial";
+  return {
+    calls: a.calls + b.calls,
+    unknownCalls: a.unknownCalls + b.unknownCalls,
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+    cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
+    cacheWriteTokens: a.cacheWriteTokens + b.cacheWriteTokens,
+    reported: {
+      inputTokens: coverage("inputTokens"),
+      outputTokens: coverage("outputTokens"),
+      cacheReadTokens: coverage("cacheReadTokens"),
+      cacheWriteTokens: coverage("cacheWriteTokens"),
+    },
+  };
+}
+
+export interface Completion {
+  readonly message: AssistantMessage;
+  readonly finishReason: FinishReason;
+  readonly usage: Usage;
+  readonly model?: string;
+  readonly rawUsage?: Readonly<Record<string, unknown>>;
 }
 
 export interface ModelRequest {
@@ -59,12 +117,7 @@ export interface ModelRequest {
 export type ProviderEvent =
   | { readonly type: "text_delta"; readonly text: string }
   | { readonly type: "reasoning_delta"; readonly text: string }
-  | {
-      readonly type: "done";
-      readonly message: AssistantMessage;
-      readonly finishReason: FinishReason;
-      readonly usage: Usage;
-    };
+  | ({ readonly type: "done" } & Completion);
 
 export interface Provider {
   stream(req: ModelRequest, signal: AbortSignal): AsyncIterable<ProviderEvent>;

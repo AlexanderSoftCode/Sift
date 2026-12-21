@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { StreamAssembler } from "./assembler";
 import { APIError } from "./errors";
+import { callUsage } from "./types";
 
 type Delta = Record<string, unknown>;
 
@@ -372,7 +373,9 @@ describe("usage", () => {
       { choices: [], usage: {} },
       { choices: [], usage: { completion_tokens: 15 } },
     ]);
-    expect(result.usage).toEqual({ inputTokens: 100, outputTokens: 15, cacheReadTokens: 64 });
+    expect(result.usage).toEqual(
+      callUsage({ inputTokens: 100, outputTokens: 15, cacheReadTokens: 64 }),
+    );
   });
 
   test("taken from the usage-only final chunk; null usage on other chunks is ignored", () => {
@@ -390,7 +393,9 @@ describe("usage", () => {
         },
       },
     ]);
-    expect(result.usage).toEqual({ inputTokens: 100, outputTokens: 7, cacheReadTokens: 64 });
+    expect(result.usage).toEqual(
+      callUsage({ inputTokens: 100, outputTokens: 7, cacheReadTokens: 64 }),
+    );
   });
 
   test("DeepSeek prompt_cache_hit_tokens", () => {
@@ -415,7 +420,7 @@ describe("usage", () => {
         usage: { prompt_tokens: 5, completion_tokens: 1, prompt_tokens_details: null },
       }),
     ]);
-    expect(result.usage).toEqual({ inputTokens: 5, outputTokens: 1, cacheReadTokens: 0 });
+    expect(result.usage).toEqual(callUsage({ inputTokens: 5, outputTokens: 1 }));
   });
 
   test("a later null usage does not erase reported usage", () => {
@@ -426,11 +431,15 @@ describe("usage", () => {
     expect(result.usage.inputTokens).toBe(5);
   });
 
-  test("no usage at all is zeros", () => {
-    expect(run([chunk({ content: "x" }, "stop")]).result.usage).toEqual({
-      inputTokens: 0,
-      outputTokens: 0,
-      cacheReadTokens: 0,
+  test("no usage at all marks the call unknown", () => {
+    expect(run([chunk({ content: "x" }, "stop")]).result.usage).toMatchObject({
+      unknownCalls: 1,
+      reported: {
+        inputTokens: false,
+        outputTokens: false,
+        cacheReadTokens: false,
+        cacheWriteTokens: false,
+      },
     });
   });
 });
@@ -458,5 +467,36 @@ describe("chunk shape", () => {
       const err = thrown(() => new StreamAssembler().push(bad));
       expect([err.kind, err.code]).toEqual(["server", "invalid_stream"]);
     }
+  });
+});
+
+test("keeps the served model and last raw usage while combining split reports", () => {
+  const rawUsage = {
+    prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 7, audio_tokens: 1 },
+    extra: 42,
+  };
+  const { result } = run([
+    chunk({ content: "ok" }, "stop", {
+      model: "served",
+      usage: { prompt_tokens: 10, completion_tokens: 2 },
+    }),
+    { choices: [], model: "", usage: rawUsage },
+  ]);
+  expect(result).toMatchObject({
+    model: "served",
+    rawUsage,
+    usage: {
+      inputTokens: 10,
+      outputTokens: 2,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 7,
+      unknownCalls: 0,
+      reported: {
+        inputTokens: true,
+        outputTokens: true,
+        cacheReadTokens: true,
+        cacheWriteTokens: true,
+      },
+    },
   });
 });

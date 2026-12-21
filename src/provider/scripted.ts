@@ -7,6 +7,7 @@ import type {
   ToolCall,
   Usage,
 } from "./types";
+import { UNKNOWN_USAGE } from "./types";
 
 export interface ScriptStep {
   /** Streamed as reasoning_delta events before chunks */
@@ -24,8 +25,6 @@ export interface ScriptStep {
 }
 
 export type Script = readonly ScriptStep[] | ((index: number, req: ModelRequest) => ScriptStep);
-
-export const NO_USAGE: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
 
 export class ScriptedProvider implements Provider {
   readonly requests: ModelRequest[] = [];
@@ -65,7 +64,7 @@ export class ScriptedProvider implements Provider {
       type: "done",
       message: step.reply,
       finishReason: step.finishReason ?? (calls.length > 0 ? "tool_calls" : "stop"),
-      usage: step.usage ?? NO_USAGE,
+      usage: step.usage ?? UNKNOWN_USAGE,
     };
   }
 }
