@@ -12,9 +12,9 @@ import { ScriptedProvider, text } from "../provider/scripted";
 import { resolveRipgrep } from "../tools/ripgrep";
 import { HELP, parseCliArgs, UsageError } from "./args";
 import { parseConfig } from "./config";
-import { ProviderSet } from "./providers";
-import { Output } from "./output";
 import type { CancelSignal, SignalSource } from "./exit";
+import { Output } from "./output";
+import { ProviderSet } from "./providers";
 import {
   CHATGPT_BASE_URL,
   type CliOptions,
@@ -89,7 +89,6 @@ async function cli(argv: string[], extra: Partial<CliOptions> = {}): Promise<Run
   let settings: ProviderSettings | undefined;
   const code = await runCli({
     argv,
-    env: { XDG_CONFIG_HOME: xdg },
     cwd: root,
     stdout,
     stderr,
@@ -104,6 +103,7 @@ async function cli(argv: string[], extra: Partial<CliOptions> = {}): Promise<Run
     rgPath: resolveRipgrep,
     auth: { client: fake.client({ now: Date.now }), port: 0 },
     ...extra,
+    env: { XDG_STATE_HOME: base, ...(extra.env ?? { XDG_CONFIG_HOME: xdg }) },
   });
   return {
     code,

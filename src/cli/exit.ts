@@ -7,6 +7,7 @@ export const EXIT = {
   turnLimit: 3,
   outputLimit: 4,
   contextLimit: 5,
+  logWrite: 6,
 } as const;
 
 export const SIGNAL_NUMBERS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const;

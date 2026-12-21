@@ -11,6 +11,26 @@ const KEY_ARG: Readonly<Record<string, string>> = {
 const MAX_ARG_CHARS = 120;
 const MIN_REDACTED_CHARS = 8;
 
+// Logged text holds JSON, which may write any character as \uXXXX and "/" as "\/".
+// A secret JSON must escape makes raw and escaped forms overlap, so it gets only
+// its two exact forms, the escaped one first so no backslash is left behind.
+function logPattern(secret: string): RegExp {
+  const escaped = JSON.stringify(secret).slice(1, -1);
+  if (escaped !== secret) {
+    return new RegExp(`${RegExp.escape(escaped)}|${RegExp.escape(secret)}`, "g");
+  }
+  let source = "";
+  for (let i = 0; i < secret.length; i++) {
+    const char = secret.charAt(i);
+    const unit = secret.charCodeAt(i).toString(16).padStart(4, "0");
+    const forms = [String.raw`\\u` + unit.replace(/[a-f]/g, (d) => `[${d}${d.toUpperCase()}]`)];
+    if (char === "/") forms.push(String.raw`\\/`);
+    forms.push(RegExp.escape(char));
+    source += `(?:${forms.join("|")})`;
+  }
+  return new RegExp(source, "g");
+}
+
 export interface OutputStream {
   write(chunk: string, callback?: (err?: Error | null) => void): boolean;
   on(event: "error", listener: (err: Error) => void): unknown;
@@ -18,6 +38,8 @@ export interface OutputStream {
 
 export class Output {
   private redactions: string[] = [];
+  private logRedactions: RegExp[] = [];
+  onWarning?: (message: string) => void;
 
   constructor(
     private readonly stdout: OutputStream,
@@ -32,7 +54,18 @@ export class Output {
     if (secret.length >= MIN_REDACTED_CHARS && !this.redactions.includes(secret)) {
       this.redactions.push(secret);
       this.redactions.sort((a, b) => b.length - a.length);
+      this.logRedactions = this.redactions.map(logPattern);
     }
+  }
+
+  scrubLog(text: string): string {
+    for (const pattern of this.logRedactions) text = text.replace(pattern, "[redacted]");
+    return text;
+  }
+
+  warn(message: string) {
+    if (this.onWarning) this.onWarning(message);
+    else this.info(`sift: warning: ${message}`);
   }
 
   get redactionOverlap() {

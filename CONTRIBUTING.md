@@ -56,6 +56,10 @@ These are easy to break and are pinned by tests.
 - Never `process.exit` with output pending; set `process.exitCode`. Only EPIPE on stdout is ignored, and the stderr printer never throws.
 - The shebang of `src/cli/main.ts` passes `--no-env-file --config=/dev/null --tsconfig-override=/dev/null`, so a folder's `.env`, `bunfig.toml` or `tsconfig.json` can't affect startup. Compiled builds need `--no-compile-autoload-dotenv --no-compile-autoload-bunfig`.
 
+**Tracing**
+- The CLI creates the recorder and injects the `Recorder` interface into `Session`. The TUI, agent, tools, providers, auth and executors stay independent of tracing.
+- Trace code consumes `agent/events`, `provider/types` and `provider/errors`. Pass redaction and warning callbacks in from the CLI.
+
 **Interactive UI** (`src/cli/tui/`)
 - Only `src/cli/session.ts` calls `runAgent` in interactive mode.
 - Every frame line fits the terminal width (`fitWidth`), and tabs and control bytes are stripped (`sanitizeText`).

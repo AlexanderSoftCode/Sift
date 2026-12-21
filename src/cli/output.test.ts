@@ -189,3 +189,60 @@ describe("keyArg", () => {
     expect(stderr.text).toBe("· bash\n");
   });
 });
+
+test("log redaction covers literal and JSON-escaped secrets registered during a run", () => {
+  const out = new Output(new MemoryStream(), new MemoryStream());
+  const secret = 'token-"with\\escapes';
+  const args = JSON.stringify({ command: secret });
+  expect(out.scrubLog(args)).toBe(args);
+  out.redact(secret);
+  expect(out.scrubLog(args)).toBe('{"command":"[redacted]"}');
+  expect(out.scrubLog(secret)).toBe("[redacted]");
+});
+
+test("log redaction matches the longest secret across literal and escaped forms", () => {
+  const out = new Output(new MemoryStream(), new MemoryStream());
+  const shorter = 'aaaa"bbbb';
+  const longer = 'prefix_aaaa\\"bbbb';
+  out.redact(shorter);
+  out.redact(longer);
+  expect(out.scrubLog(longer)).toBe("[redacted]");
+  expect(out.scrubLog(JSON.stringify({ shorter, longer }))).toBe(
+    '{"shorter":"[redacted]","longer":"[redacted]"}',
+  );
+});
+
+test("log redaction matches a secret whose characters use any JSON escape", () => {
+  const out = new Output(new MemoryStream(), new MemoryStream());
+  const secret = "sk-te/st0123456789";
+  out.redact(secret);
+  const unicode = [...secret].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  for (const form of [
+    String.raw`sk-\u0074e/st0123456789`,
+    String.raw`s\u006B-te/st0123456789`,
+    String.raw`sk-te\/st0123456789`,
+    unicode.join(""),
+  ]) {
+    expect(out.scrubLog(`{"auth":"${form}"}`)).toBe('{"auth":"[redacted]"}');
+  }
+});
+
+test("a redacted secret ending in a backslash leaves the JSON around it valid", () => {
+  const out = new Output(new MemoryStream(), new MemoryStream());
+  out.redact("token-ends-with\\");
+  const args = JSON.stringify({ k: "token-ends-with\\", next: "x" });
+  expect(JSON.parse(out.scrubLog(args))).toEqual({ k: "[redacted]", next: "x" });
+});
+
+test("a secret JSON must escape matches only its exact forms, without backtracking", () => {
+  const out = new Output(new MemoryStream(), new MemoryStream());
+  const backslashes = `${"\\".repeat(32)}x`;
+  const control = `${"\u0001".repeat(20)}x`;
+  out.redact(backslashes);
+  out.redact(control);
+  const nearMisses = `${"\\".repeat(48)}y ${"\\u0001".repeat(30)}y`;
+  expect(out.scrubLog(nearMisses)).toBe(nearMisses);
+  expect(out.scrubLog(JSON.stringify({ a: backslashes, b: control }))).toBe(
+    '{"a":"[redacted]","b":"[redacted]"}',
+  );
+});

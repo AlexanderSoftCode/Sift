@@ -56,6 +56,7 @@ Exit codes:
   0  done                    3  turn limit reached
   1  error                   4  output token limit reached
   2  usage or config error   5  context window exceeded
+  6  task completed but event logging failed
   130, 143, 129  interrupted by SIGINT, SIGTERM or SIGHUP
 `;
 
