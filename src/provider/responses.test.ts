@@ -10,6 +10,7 @@ import { type FetchLike, type OpenAICompatOptions, OpenAICompatProvider } from "
 import { ResponsesProvider } from "./responses";
 import { MANAGE_USAGE_URL } from "./retry";
 import type { Message, ModelRequest, ProviderEvent, ToolDefinition } from "./types";
+import { callUsage, UNKNOWN_USAGE } from "./types";
 
 const TOKEN = "eyJ-access-SECRET-0987654321";
 const ORIGIN = "https://api.test/v1/responses#gpt-test";
@@ -448,7 +449,9 @@ describe("fixture replay", () => {
         responsesItems: [MSG_DONE],
       },
       finishReason: "stop",
-      usage: { inputTokens: 1200, outputTokens: 6, cacheReadTokens: 1024 },
+      model: "gpt-test",
+      rawUsage: expect.objectContaining({ output_tokens_details: { reasoning_tokens: 0 } }),
+      usage: callUsage({ inputTokens: 1200, outputTokens: 6, cacheReadTokens: 1024 }),
     });
   });
 
@@ -485,7 +488,9 @@ describe("fixture replay", () => {
         responsesItems: [RS_DONE, FC1, FC2],
       },
       finishReason: "tool_calls",
-      usage: { inputTokens: 2048, outputTokens: 60, cacheReadTokens: 1920 },
+      model: "gpt-test",
+      rawUsage: expect.objectContaining({ output_tokens_details: { reasoning_tokens: 40 } }),
+      usage: callUsage({ inputTokens: 2048, outputTokens: 60, cacheReadTokens: 1920 }),
     });
   });
 
@@ -541,13 +546,34 @@ describe("events", () => {
     }
   });
 
+  test("keeps raw cache details and counts writes inside input", async () => {
+    const rawUsage = {
+      output_tokens: 3,
+      input_tokens_details: { cached_tokens: 0, cache_write_tokens: 7, extra: 42 },
+    };
+    const created = ev({
+      type: "response.created",
+      response: { model: "served", usage: { input_tokens: 10 } },
+    });
+    const { provider } = setup([sse([created, completed(rawUsage)])]);
+    const done = final((await run(provider)).events);
+    expect(done.model).toBe("served");
+    expect(done.rawUsage).toEqual(rawUsage);
+    expect(done.usage).toMatchObject({
+      inputTokens: 10,
+      cacheWriteTokens: 7,
+      cacheReadTokens: 0,
+      reported: { cacheReadTokens: true, cacheWriteTokens: true },
+    });
+  });
+
   test("an empty response completes with no content", async () => {
     const { provider } = setup([sse([completed(null)])]);
     expect(final((await run(provider)).events)).toEqual({
       type: "done",
       message: { origin: ORIGIN, role: "assistant", content: null },
       finishReason: "stop",
-      usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 },
+      usage: UNKNOWN_USAGE,
     });
   });
 
@@ -645,7 +671,7 @@ describe("events", () => {
     const done = final((await run(provider)).events);
     expect(done.finishReason).toBe(finish);
     expect(done.message.content).toBe("par");
-    expect(done.usage).toEqual({ inputTokens: 10, outputTokens: 3, cacheReadTokens: 4 });
+    expect(done.usage).toEqual(callUsage({ inputTokens: 10, outputTokens: 3, cacheReadTokens: 4 }));
   });
 
   test("an incomplete response drops calls that never finished", async () => {

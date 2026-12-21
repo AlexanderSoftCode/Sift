@@ -16,6 +16,7 @@ import {
   OpenAICompatProvider,
 } from "./openai";
 import type { Message, ModelRequest, ProviderEvent, ToolDefinition } from "./types";
+import { callUsage } from "./types";
 
 const KEY = "sk-test-SECRET-1234567890";
 const NOW = Date.parse("2026-12-02T12:00:00Z");
@@ -283,7 +284,11 @@ describe("fixture replay", () => {
       type: "done",
       message: { origin: ORIGIN, role: "assistant", content: "The repo has 3 files." },
       finishReason: "stop",
-      usage: { inputTokens: 1200, outputTokens: 6, cacheReadTokens: 1024 },
+      model: "gpt-5.4-mini",
+      rawUsage: expect.objectContaining({
+        prompt_tokens_details: { cached_tokens: 1024, audio_tokens: 0 },
+      }),
+      usage: callUsage({ inputTokens: 1200, outputTokens: 6, cacheReadTokens: 1024 }),
     });
   });
 
@@ -292,6 +297,12 @@ describe("fixture replay", () => {
     const { events } = await run(provider);
     expect(texts(events)).toEqual([]);
     const done = final(events);
+    expect(done.usage).toMatchObject({
+      inputTokens: 900,
+      outputTokens: 41,
+      cacheReadTokens: 0,
+      reported: { cacheReadTokens: true, cacheWriteTokens: false },
+    });
     expect(done.finishReason).toBe("tool_calls");
     expect(done.message).toEqual({
       origin: ORIGIN,
@@ -340,7 +351,14 @@ describe("fixture replay", () => {
         },
       ],
     });
-    expect(done.usage).toEqual({ inputTokens: 2048, outputTokens: 60, cacheReadTokens: 1920 });
+    expect(done.model).toBe("deepseek-reasoner");
+    expect(done.rawUsage).toMatchObject({
+      prompt_cache_miss_tokens: 128,
+      completion_tokens_details: { reasoning_tokens: 12 },
+    });
+    expect(done.usage).toEqual(
+      callUsage({ inputTokens: 2048, outputTokens: 60, cacheReadTokens: 1920 }),
+    );
   });
 
   test("Gemini calls without an index", async () => {
@@ -350,7 +368,7 @@ describe("fixture replay", () => {
       ["function-call-1", "glob"],
       ["function-call-2", "grep"],
     ]);
-    expect(done.usage).toEqual({ inputTokens: 300, outputTokens: 20, cacheReadTokens: 0 });
+    expect(done.usage).toEqual(callUsage({ inputTokens: 300, outputTokens: 20 }));
   });
 
   test("OpenRouter keepalive comments are skipped", async () => {
@@ -358,6 +376,11 @@ describe("fixture replay", () => {
     const { events } = await run(provider);
     expect(texts(events)).toEqual(["ok"]);
     expect(final(events).message.content).toBe("ok");
+    expect(final(events).usage).toMatchObject({
+      inputTokens: 10,
+      outputTokens: 1,
+      reported: { cacheReadTokens: false, cacheWriteTokens: false },
+    });
   });
 
   test("an in-stream error object becomes an APIError", async () => {
@@ -1069,15 +1092,27 @@ describe("with the agent loop", () => {
       sse(pieces(await fixture("deepseek-reasoning-tool-call"), 64)),
       sse(pieces(await fixture("openai-text"), 64)),
     ]);
+    const completions: unknown[] = [];
     const result = await runAgent({
       provider,
       registry: createRegistry(tools),
       ctx: { ws: new Workspace(os.tmpdir()), reads: new ReadTracker() },
       messages: REQ.messages,
-      emit: () => {},
+      emit: (event) => {
+        if (event.type === "message_end") completions.push(event);
+      },
+    });
+    expect(completions[0]).toMatchObject({
+      model: "deepseek-reasoner",
+      rawUsage: { prompt_cache_miss_tokens: 128 },
     });
     expect(result.kind).toBe("done");
-    expect(result.usage).toEqual({ inputTokens: 3248, outputTokens: 66, cacheReadTokens: 2944 });
+    expect(result.usage).toMatchObject({
+      calls: 2,
+      inputTokens: 3248,
+      outputTokens: 66,
+      cacheReadTokens: 2944,
+    });
 
     const second = calls[1]?.body.messages as Message[];
     expect(second.slice(2)).toEqual([

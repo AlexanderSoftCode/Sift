@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { callUsage } from "../../provider/types";
 import {
   createEditorState,
   createPasteState,
@@ -17,7 +18,7 @@ const META: FooterMeta = {
   branch: "main",
   model: "deepseek-reasoner",
   showThinking: true,
-  usage: { inputTokens: 1200, outputTokens: 350, cacheReadTokens: 900 },
+  usage: callUsage({ inputTokens: 1200, outputTokens: 350, cacheReadTokens: 900 }),
 };
 
 function feed(raw: string, initial = createEditorState()) {

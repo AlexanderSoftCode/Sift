@@ -6,8 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { LocalExecutor } from "../../exec/local";
-import { calls, NO_USAGE, ScriptedProvider, text, toolCall } from "../../provider/scripted";
+import { calls, ScriptedProvider, text, toolCall } from "../../provider/scripted";
 import type { AssistantMessage, ModelRequest, Provider, ProviderEvent } from "../../provider/types";
+import { callUsage, UNKNOWN_USAGE } from "../../provider/types";
 import { createTools } from "../../tools/index";
 import { createRegistry, defineTool, type ToolRegistry } from "../../tools/registry";
 import { resolveRipgrep } from "../../tools/ripgrep";
@@ -84,7 +85,7 @@ class PacedProvider implements Provider {
       type: "done",
       message,
       finishReason: message.tool_calls?.length ? "tool_calls" : "stop",
-      usage: NO_USAGE,
+      usage: UNKNOWN_USAGE,
     };
   }
 }
@@ -912,5 +913,27 @@ test("saving the active model skips switch/effort warnings, no-op keys keep erro
   // Duplicate model IDs must not trap Down-arrow navigation
   s.stdin.send("\x1b[B\r");
   await see("Switched model to next-model");
+  await s.exit();
+});
+
+test("/usage distinguishes zero reads from unknown writes and suppresses partial hit rates", async () => {
+  const provider = new ScriptedProvider([
+    {
+      reply: text("one"),
+      usage: callUsage({ inputTokens: 20, outputTokens: 3, cacheReadTokens: 0 }),
+    },
+    { reply: text("two") },
+  ]);
+  const s = startSession({ cols: 80, rows: 30, provider });
+  await s.ask("first");
+  s.stdin.send("/usage\r");
+  await waitFor(s.screen, (rows) => rows.some((row) => row.includes("Cache write: unknown")));
+  expect((await s.screen.lines()).join("\n")).toContain("Cache read: 0 (0%)");
+  await s.ask("second");
+  s.stdin.send("/usage\r");
+  await waitFor(s.screen, (rows) => rows.some((row) => row.includes("Calls without usage: 1")));
+  const last = (await s.screen.lines()).join("\n").split("Session usage").at(-1);
+  expect(last).toContain("Cache read: 0 (partial)");
+  expect(last).not.toContain("%");
   await s.exit();
 });

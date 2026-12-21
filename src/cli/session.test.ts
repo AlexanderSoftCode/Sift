@@ -5,6 +5,7 @@ import path from "node:path";
 import { MAX_TURNS } from "../agent/loop";
 import { calls, ScriptedProvider, text, toolCall } from "../provider/scripted";
 import type { Message } from "../provider/types";
+import { callUsage } from "../provider/types";
 import { readFileTool } from "../tools/read_file";
 import { createRegistry } from "../tools/registry";
 import { Workspace } from "../tools/workspace";
@@ -68,8 +69,24 @@ test("switching models preserves full tool history and provider metadata", async
     responsesItems: [{ type: "reasoning", encrypted_content: "opaque" }],
   };
   const a = new ScriptedProvider([
-    { reply: read, usage: { inputTokens: 10, outputTokens: 2, cacheReadTokens: 1 } },
-    { reply: text("answer"), usage: { inputTokens: 20, outputTokens: 3, cacheReadTokens: 4 } },
+    {
+      reply: read,
+      usage: callUsage({
+        inputTokens: 10,
+        outputTokens: 2,
+        cacheReadTokens: 1,
+        cacheWriteTokens: 4,
+      }),
+    },
+    {
+      reply: text("answer"),
+      usage: callUsage({
+        inputTokens: 20,
+        outputTokens: 3,
+        cacheReadTokens: 4,
+        cacheWriteTokens: 6,
+      }),
+    },
     { reply: text("back") },
   ]);
   const b = new ScriptedProvider([{ reply: text("second") }]);
@@ -78,9 +95,17 @@ test("switching models preserves full tool history and provider metadata", async
     models.push(model);
     return model === "a" ? a : b;
   });
-  await session.submit("start");
+  const result = await session.submit("start");
+  expect(session.usage).toMatchObject({
+    calls: 2,
+    unknownCalls: 0,
+    inputTokens: 30,
+    outputTokens: 5,
+    cacheReadTokens: 5,
+    cacheWriteTokens: 10,
+  });
+  expect(result).toMatchObject({ usage: session.usage });
   expect(a.requests[0]?.messages).toEqual(firstMessages("start"));
-  expect(session.usage).toEqual({ inputTokens: 30, outputTokens: 5, cacheReadTokens: 5 });
   expect(session.turnCount).toBe(1);
   await session.select({ provider: "test", model: "b" });
   await session.submit("next");
@@ -106,7 +131,7 @@ test("switching models preserves full tool history and provider metadata", async
 test("clear starts fresh and revokes earlier reads while retaining usage", async () => {
   const file = path.join(root, "file");
   await writeFile(file, "original");
-  const usage = { inputTokens: 7, outputTokens: 4, cacheReadTokens: 2 };
+  const usage = callUsage({ inputTokens: 7, outputTokens: 4, cacheReadTokens: 2 });
   const provider = new ScriptedProvider([
     { reply: calls(toolCall("r", "read_file", { path: "file" })), usage },
     { reply: text("read") },
@@ -118,7 +143,12 @@ test("clear starts fresh and revokes earlier reads while retaining usage", async
   expect(provider.requests[1]?.messages.at(-1)?.content).toContain("original");
   session.clear();
   expect(session.turnCount).toBe(0);
-  expect(session.usage).toEqual(usage);
+  expect(session.usage).toMatchObject({
+    inputTokens: 7,
+    outputTokens: 4,
+    unknownCalls: 1,
+    reported: { cacheReadTokens: "partial" },
+  });
   await session.submit("write");
   expect(provider.requests[2]?.messages).toEqual(firstMessages("write"));
   expect(provider.requests[3]?.messages.at(-1)?.content).toContain("has not been read");

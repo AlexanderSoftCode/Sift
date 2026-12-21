@@ -6,9 +6,10 @@ import path from "node:path";
 import { APIError } from "../provider/errors";
 import { calls, type Script, ScriptedProvider, text, toolCall } from "../provider/scripted";
 import type { Provider } from "../provider/types";
+import { UNKNOWN_USAGE } from "../provider/types";
 import { RipgrepNotFoundError, resolveRipgrep } from "../tools/ripgrep";
-import { Defaults } from "./defaults";
 import { ONE_SHOT_NOTICE } from "./context";
+import { Defaults } from "./defaults";
 import type { CancelSignal, SignalSource } from "./exit";
 import { SYSTEM_PROMPT } from "./prompt";
 import { type CliOptions, type ProviderSettings, runCli } from "./run";
@@ -340,7 +341,7 @@ describe("runCli: signals", () => {
           type: "done",
           message: text("finished"),
           finishReason: "stop",
-          usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 },
+          usage: UNKNOWN_USAGE,
         };
         signals.send("SIGINT");
       },
