@@ -20,17 +20,17 @@ const SUPPRESSIONS: readonly {
   readonly re: RegExp;
   readonly allowedInTests?: RegExp;
 }[] = [
-  { name: "@ts-ignore", re: /\/[/*]\s*@ts-ignore\b/g },
-  { name: "@ts-nocheck", re: /\/[/*]\s*@ts-nocheck\b/g },
+  { name: "@ts-ignore", re: /\/[/*]+\s*@ts-ignore\b/g },
+  { name: "@ts-nocheck", re: /\/[/*]+\s*@ts-nocheck\b/g },
   {
     name: "@ts-expect-error",
-    re: /\/[/*]\s*@ts-expect-error\b/g,
-    allowedInTests: /@ts-expect-error\s+\S/,
+    re: /\/[/*]+\s*@ts-expect-error\b/g,
+    allowedInTests: /^\/\/\s*@ts-expect-error\s+\S/,
   },
   {
     name: "lint disable",
     re: /\b(?:es|ox)lint-disable\b/g,
-    allowedInTests: /^\s*\/\/ eslint-disable-next-line \S.* -- \S/,
+    allowedInTests: /^\/\/ eslint-disable-next-line [\w@].* -- \S/,
   },
   { name: "lint config comment", re: /\/\*\s*eslint\s/g },
 ];
