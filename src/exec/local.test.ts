@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { readFileSync, realpathSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -67,11 +67,10 @@ function ignoringTermJob(name: string): string {
   return `(trap '' TERM; : > ${ready}; sleep 100) & while [ ! -e ${ready} ]; do sleep 0.01; done`;
 }
 
-/** A setsid'd sleep that keeps the output open; the shell exits only after it left the group */
-function escapedHolder(name: string, pidTarget = ""): string {
-  const ready = path.join(cwd, `${name}.ready`);
-  const echo = pidTarget ? `echo $$ > ${pidTarget}` : "echo $$";
-  return `setsid bash -c '${echo}; : > ${ready}; exec sleep 5' & while [ ! -e ${ready} ]; do sleep 0.01; done`;
+/** Keep the output pipe open outside the shell's group, even without a setsid utility. */
+function escapedHolder(pidTarget?: string): string {
+  const redirect = pidTarget ? ` > "${pidTarget}"` : "";
+  return `bun -e 'const p = Bun.spawn(["sleep", "5"], { detached: true, stdout: "inherit", stderr: "inherit" }); console.log(p.pid); p.unref()'${redirect}`;
 }
 
 function readPid(file: string): number {
@@ -148,6 +147,42 @@ describe("LocalExecutor: basics", () => {
   });
 });
 
+describe("LocalExecutor: process group cleanup", () => {
+  test("rechecks a group that temporarily refuses probes after SIGKILL", async () => {
+    const kill = process.kill.bind(process);
+    let kills = 0;
+    let probes = 0;
+    const spy = spyOn(process, "kill").mockImplementation((pid, signal) => {
+      if (signal === "SIGKILL") kills++;
+      if (signal === 0 && kills && ++probes === 1) {
+        throw Object.assign(new Error("group exiting"), { code: "EPERM" });
+      }
+      return kill(pid, signal);
+    });
+    try {
+      const r = await run("echo $$; yes", {}, { ...FAST, maxOutputBytes: 1024 });
+      expect(r.outputLimitHit).toBe(true);
+      expect(kills).toBe(1);
+      expect(probes).toBeGreaterThan(1);
+      expectGroupGone(pgidOf(r));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("preserves a persistent permission error when checking for leftover jobs", async () => {
+    const denied = Object.assign(new Error("permission denied"), { code: "EPERM" });
+    const spy = spyOn(process, "kill").mockImplementation(() => {
+      throw denied;
+    });
+    try {
+      await expect(run("true")).rejects.toBe(denied);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
 describe("LocalExecutor: timeout", () => {
   test("kills a command and its background child at the timeout", async () => {
     const start = performance.now();
@@ -203,9 +238,9 @@ describe("LocalExecutor: background processes", () => {
     expect(r.backgroundKilled).toBe(false);
   });
 
-  test("stops reading when a setsid process keeps the output open", async () => {
+  test("stops reading when a detached process keeps the output open", async () => {
     const start = performance.now();
-    const r = await run(`echo $$; ${escapedHolder("detached")}; echo x`);
+    const r = await run(`echo $$; ${escapedHolder()}; echo x`);
     const [pgid, escaped, last] = text(r).split("\n");
     try {
       expect(performance.now() - start).toBeLessThan(2000);
@@ -229,7 +264,7 @@ describe("LocalExecutor: background processes", () => {
 
   test("the timeout does not fire during the drain wait after the shell exited", async () => {
     const r = await run(
-      `echo $$; ${escapedHolder("drain-timer")}; echo x`,
+      `echo $$; ${escapedHolder()}; echo x`,
       { timeoutMs: 400 },
       { ...FAST, drainTimeoutMs: 1000 },
     );
@@ -326,7 +361,7 @@ describe("LocalExecutor: cancel", () => {
     const start = performance.now();
     await expect(
       run(
-        `echo $$ > ${file}; ${escapedHolder("abort-drain", `${file}.escaped`)}`,
+        `echo $$ > ${file}; ${escapedHolder(`${file}.escaped`)}`,
         { signal: controller.signal },
         { ...FAST, drainTimeoutMs: 5000 },
       ),
