@@ -80,7 +80,7 @@ afterEach(async () => {
 function spawn(prompt: string) {
   return Bun.spawn(["bun", MAIN, "-p", prompt, "--config", configFile], {
     cwd: root,
-    env: { ...process.env, XDG_CONFIG_HOME: base, SIFT_E2E_KEY: "sk-e2e" },
+    env: { ...process.env, XDG_STATE_HOME: base, XDG_CONFIG_HOME: base, SIFT_E2E_KEY: "sk-e2e" },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
@@ -190,7 +190,7 @@ describe.skipIf(process.platform === "win32")("installed sift executable", () =>
       replies = [{ text: "ok" }];
       const proc = Bun.spawn([bin, "-p", "two words"], {
         cwd: root,
-        env: { PATH: process.env.PATH, HOME: home, SIFT_E2E_KEY: "sk-e2e" },
+        env: { PATH: process.env.PATH, XDG_STATE_HOME: home, HOME: home, SIFT_E2E_KEY: "sk-e2e" },
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",

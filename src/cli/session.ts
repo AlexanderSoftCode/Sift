@@ -5,11 +5,13 @@ import { addUsage, ZERO_USAGE } from "../provider/types";
 import { ReadTracker } from "../tools/read_tracker";
 import type { ToolRegistry } from "../tools/registry";
 import type { Workspace } from "../tools/workspace";
+import type { Recorder } from "../trace/recorder";
 import { buildContextMessage, type ContextFile } from "./context";
 import { SYSTEM_PROMPT } from "./prompt";
 import type { ProviderSet, Selection } from "./providers";
 
 interface SessionOptions {
+  readonly recorder?: Recorder;
   readonly workspace: Workspace;
   readonly registry: ToolRegistry;
   readonly providers: Pick<ProviderSet, "create" | "activate">;
@@ -97,13 +99,16 @@ export class Session {
     const controller = new AbortController();
     this.controller = controller;
     try {
+      const messages = this.nextMessages(prompt);
+      this.opts.recorder?.start(messages, this.current);
       const result = await runAgent({
         provider: this.provider,
         registry: this.opts.registry,
         ctx: { ws: this.opts.workspace, reads: this.reads },
-        messages: this.nextMessages(prompt),
+        messages,
         signal: controller.signal,
         emit: (event) => {
+          this.opts.recorder?.record(event);
           if (event.type === "turn_end") {
             this.totals = addUsage(this.totals, event.usage);
           }

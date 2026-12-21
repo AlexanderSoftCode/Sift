@@ -189,3 +189,13 @@ describe("keyArg", () => {
     expect(stderr.text).toBe("· bash\n");
   });
 });
+
+test("log redaction covers literal and JSON-escaped secrets registered during a run", () => {
+  const out = new Output(new MemoryStream(), new MemoryStream());
+  const secret = 'token-"with\\escapes';
+  const args = JSON.stringify({ command: secret });
+  expect(out.scrubLog(args)).toBe(args);
+  out.redact(secret);
+  expect(out.scrubLog(args)).toBe('{"command":"[redacted]"}');
+  expect(out.scrubLog(secret)).toBe("[redacted]");
+});

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { realpathSync } from "node:fs";
+import { readdirSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -102,7 +102,7 @@ async function cli(
     },
     rgPath: resolveRipgrep,
     ...extra,
-    env: { XDG_CONFIG_HOME: base, ...(extra.env ?? { SIFT_TEST_KEY: KEY }) },
+    env: { XDG_STATE_HOME: base, XDG_CONFIG_HOME: base, ...(extra.env ?? { SIFT_TEST_KEY: KEY }) },
   });
   return {
     code,
@@ -504,4 +504,66 @@ test("interactive defaults are scoped by config, provider and model, leaving one
   expect(missing.code).toBe(2);
   expect(missing.stderr).toContain('"missing"');
   expect(missing.stderr).toContain("defaults.json");
+});
+
+describe("event log", () => {
+  async function onlyLog() {
+    const runs = path.join(base, "sift", "runs");
+    const dirs = readdirSync(runs);
+    expect(dirs).toHaveLength(1);
+    expect(dirs[0]).toMatch(/^\d{8}-\d{6}-\d{3}-[0-9a-f]{12}$/);
+    return Bun.file(path.join(runs, String(dirs[0]), "events.jsonl")).text();
+  }
+
+  test("one interactive file spans prompts and survives a clear", async () => {
+    const result = await cli(
+      ["--config", configFile],
+      [{ reply: text("first") }, { reply: text("second") }],
+      {
+        stdinIsTTY: true,
+        runInteractive: async ({ session }) => {
+          await session.submit("one");
+          session.clear();
+          await session.submit("two");
+          return 0;
+        },
+      },
+    );
+    expect(result.code).toBe(0);
+    const records = (await onlyLog())
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(records.filter((r) => r.type === "run_start")).toHaveLength(1);
+    expect(
+      records.filter((r) => r.type === "message_end").map((r) => r.data.message.content),
+    ).toEqual(["first", "second"]);
+    expect(records.map((r) => r.seq)).toEqual(records.map((_, i) => i + 1));
+  });
+
+  test("tool output is redacted on disk without changing the model's history", async () => {
+    await writeFile(path.join(root, "key.txt"), KEY);
+    const result = await run([
+      { reply: calls(toolCall("r", "read_file", { path: "key.txt" })) },
+      { reply: text("ok") },
+    ]);
+    expect(result.provider?.requests[1]?.messages.at(-1)?.content).toContain(KEY);
+    const log = await onlyLog();
+    expect(log).not.toContain(KEY);
+    expect(log).toContain("[redacted]");
+    expect(log).not.toContain(root);
+    expect(log).toContain('"type":"tool_end"');
+  });
+
+  test("a recording failure warns once and changes only a successful exit", async () => {
+    const extra = { env: { SIFT_TEST_KEY: KEY, XDG_STATE_HOME: configFile } };
+    const success = await run(undefined, [], extra);
+    expect(success.stdout).toBe("ok\n");
+    expect(success.code).toBe(6);
+    expect(success.stderr.trim().split("\n")).toHaveLength(1);
+    expect(success.stderr).toContain("log");
+    const limited = await run([{ reply: text("partial"), finishReason: "length" }], [], extra);
+    expect(limited.code).toBe(4);
+    expect(limited.stdout).toBe("partial\n");
+  });
 });

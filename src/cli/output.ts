@@ -35,6 +35,14 @@ export class Output {
     }
   }
 
+  scrubLog(text: string): string {
+    for (const secret of this.redactions) {
+      const escaped = JSON.stringify(secret).slice(1, -1);
+      if (escaped !== secret) text = text.replaceAll(escaped, "[redacted]");
+    }
+    return this.scrub(text);
+  }
+
   get redactionOverlap() {
     return Math.max(0, (this.redactions[0]?.length ?? 1) - 1);
   }

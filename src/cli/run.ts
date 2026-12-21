@@ -11,6 +11,8 @@ import { ReadTracker } from "../tools/read_tracker";
 import { createRegistry } from "../tools/registry";
 import { RipgrepNotFoundError, resolveRipgrep } from "../tools/ripgrep";
 import { Workspace } from "../tools/workspace";
+import { runsDir } from "../trace/paths";
+import { createRecorder } from "../trace/recorder";
 import { type CommonOptions, HELP, parseCliArgs, UsageError } from "./args";
 import { ConfigError, defaultConfigPath, loadConfig } from "./config";
 import { buildContextMessage, loadContextFile, localDate } from "./context";
@@ -86,31 +88,36 @@ export async function runCli(opts: CliOptions): Promise<number> {
       on?: (event: string, fn: () => void) => unknown;
       off?: (event: string, fn: () => void) => unknown;
     };
-    return await launch({
-      source: common.providers,
-      defaults: common.defaults,
-      session: new Session({
-        workspace: common.ws,
-        registry: common.registry,
-        providers: common.providers,
-        initial: common.initial,
-        ...(common.contextFile ? { contextFile: common.contextFile } : {}),
-        date: common.date,
-      }),
-      out,
-      stdout: opts.stdout,
-      stdin: opts.stdin ?? process.stdin,
-      signals: opts.signals,
-      warnings: common.warnings,
-      ...(resizeTarget.on && resizeTarget.off
-        ? {
-            onResize(listener: () => void) {
-              resizeTarget.on?.("resize", listener);
-              return () => resizeTarget.off?.("resize", listener);
-            },
-          }
-        : {}),
-    });
+    try {
+      return await launch({
+        source: common.providers,
+        defaults: common.defaults,
+        session: new Session({
+          recorder: common.recorder,
+          workspace: common.ws,
+          registry: common.registry,
+          providers: common.providers,
+          initial: common.initial,
+          ...(common.contextFile ? { contextFile: common.contextFile } : {}),
+          date: common.date,
+        }),
+        out,
+        stdout: opts.stdout,
+        stdin: opts.stdin ?? process.stdin,
+        signals: opts.signals,
+        warnings: common.warnings,
+        ...(resizeTarget.on && resizeTarget.off
+          ? {
+              onResize(listener: () => void) {
+                resizeTarget.on?.("resize", listener);
+                return () => resizeTarget.off?.("resize", listener);
+              },
+            }
+          : {}),
+      });
+    } finally {
+      common.recorder.close();
+    }
   }
 
   const controller = new AbortController();
@@ -145,32 +152,39 @@ export async function runCli(opts: CliOptions): Promise<number> {
     const renderer = new Renderer(out);
     let result: RunResult;
     try {
+      const messages = [
+        { role: "system" as const, content: SYSTEM_PROMPT },
+        {
+          role: "user" as const,
+          content: buildContextMessage(
+            common.contextFile,
+            {
+              os: `${process.platform} ${process.arch}`,
+              workspace: common.ws.root,
+              date: common.date,
+              mode: "one-shot",
+            },
+            args.prompt,
+          ),
+        },
+      ];
+      common.recorder.start(messages, common.initial);
       result = await runAgent({
         provider: common.providers.create(common.initial),
         registry: common.registry,
         ctx: { ws: common.ws, reads: new ReadTracker() },
-        messages: [
-          { role: "system" as const, content: SYSTEM_PROMPT },
-          {
-            role: "user" as const,
-            content: buildContextMessage(
-              common.contextFile,
-              {
-                os: `${process.platform} ${process.arch}`,
-                workspace: common.ws.root,
-                date: common.date,
-                mode: "one-shot",
-              },
-              args.prompt,
-            ),
-          },
-        ],
-        emit: renderer.emit,
+        messages,
+        emit(event) {
+          common.recorder.record(event);
+          renderer.emit(event);
+        },
         signal: controller.signal,
       });
     } catch (err) {
       out.info(`sift: internal error: ${errorMessage(err)}`);
       return received ? 128 + SIGNAL_NUMBERS[received] : EXIT.error;
+    } finally {
+      common.recorder.close();
     }
 
     let code = exitCodeFor(result, received);
@@ -183,7 +197,7 @@ export async function runCli(opts: CliOptions): Promise<number> {
         if (code === EXIT.ok) code = EXIT.error;
       }
     }
-    return code;
+    return code === EXIT.ok && common.recorder.failed ? EXIT.logWrite : code;
   } finally {
     for (const { signal, listener } of listeners) opts.signals.off(signal, listener);
   }
@@ -258,7 +272,15 @@ async function prepareCommon(
     }),
   );
 
-  return { ws, contextFile, date, initial, providers, registry, warnings, defaults };
+  const recorder = createRecorder({
+    dir: runsDir(opts.env),
+    root: ws.root,
+    tools: registry.definitions,
+    now: opts.now,
+    scrub: (text) => out.scrubLog(text),
+    warn: (message) => out.info(message),
+  });
+  return { ws, contextFile, date, initial, providers, registry, warnings, defaults, recorder };
 }
 
 async function reportLoginProvider(file: string, out: Output): Promise<void> {
