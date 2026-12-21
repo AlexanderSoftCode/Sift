@@ -23,7 +23,7 @@ const NOW = Date.parse("2026-12-02T12:00:00Z");
 const ORIGIN = "https://api.test/v1/chat/completions#test-model";
 const enc = new TextEncoder();
 
-type Part = string | { wait: number } | "STALL" | "DROP";
+type Part = string | { wait: number };
 
 interface Call {
   readonly url: string;
@@ -133,7 +133,7 @@ function setup(replies: Reply[], extra: Partial<OpenAICompatOptions> = {}) {
     const call: Call = {
       url,
       init,
-      body: JSON.parse(String(init.body)),
+      body: JSON.parse(init.body as string),
       headers: new Headers(init.headers),
       signal: init.signal as AbortSignal,
     };
@@ -1015,14 +1015,14 @@ describe("cancel", () => {
     let listeners = 0;
     const add = ctrl.signal.addEventListener.bind(ctrl.signal);
     const remove = ctrl.signal.removeEventListener.bind(ctrl.signal);
-    ctrl.signal.addEventListener = ((...args: Parameters<typeof add>) => {
+    ctrl.signal.addEventListener = (...args: Parameters<typeof add>) => {
       listeners++;
       add(...args);
-    }) as typeof add;
-    ctrl.signal.removeEventListener = ((...args: Parameters<typeof remove>) => {
+    };
+    ctrl.signal.removeEventListener = (...args: Parameters<typeof remove>) => {
       listeners--;
       remove(...args);
-    }) as typeof remove;
+    };
 
     let res: Response | undefined;
     const { provider, calls } = setup(
@@ -1053,10 +1053,10 @@ describe("abortableSleep", () => {
     const ctrl = new AbortController();
     let removed = 0;
     const remove = ctrl.signal.removeEventListener.bind(ctrl.signal);
-    ctrl.signal.removeEventListener = ((...args: Parameters<typeof remove>) => {
+    ctrl.signal.removeEventListener = (...args: Parameters<typeof remove>) => {
       removed++;
       remove(...args);
-    }) as typeof remove;
+    };
     await abortableSleep(5, ctrl.signal);
     expect(removed).toBe(1);
   });

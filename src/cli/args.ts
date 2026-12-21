@@ -88,7 +88,7 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
   if (values.help) return { kind: "help" };
 
   const model = values.model as string | undefined;
-  if (model !== undefined && model.trim() === "") throw new UsageError("--model is empty");
+  if (model?.trim() === "") throw new UsageError("--model is empty");
   const config = values.config as string | undefined;
   if (config !== undefined && config === "") throw new UsageError("--config is empty");
   const date = values.date as string | undefined;

@@ -206,7 +206,7 @@ export async function login(opts: LoginOptions): Promise<LoginResult> {
   } finally {
     clearTimeout(timer);
     opts.signal?.removeEventListener("abort", onAbort);
-    server.stop(true);
+    void server.stop(true);
   }
 }
 

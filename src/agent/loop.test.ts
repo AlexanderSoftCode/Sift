@@ -37,6 +37,8 @@ let ctx: Omit<ToolContext, "signal">;
 beforeEach(async () => {
   tmp = realpathSync(await mkdtemp(path.join(os.tmpdir(), "sift-loop-")));
   ctx = { ws: new Workspace(tmp), reads: new ReadTracker() };
+  log.length = 0;
+  gates.clear();
 });
 
 afterEach(async () => {
@@ -81,11 +83,6 @@ function gateFor(v: string): Gate {
   }
   return g;
 }
-
-beforeEach(() => {
-  log.length = 0;
-  gates.clear();
-});
 
 const echo = defineTool({
   name: "echo",

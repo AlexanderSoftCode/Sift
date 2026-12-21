@@ -68,7 +68,7 @@ export class Transcript {
   }
 
   render(cols: number): readonly string[] {
-    if (!this.flat || this.flat.cols !== cols) {
+    if (this.flat?.cols !== cols) {
       this.flat = { cols, lines: [], starts: [] };
       this.dirtyFrom = 0;
     }

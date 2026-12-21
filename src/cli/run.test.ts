@@ -259,7 +259,7 @@ describe("runCli: exit codes and end lines", () => {
 
   test("a plain exception from the provider is a provider error, exit 1", async () => {
     const provider: Provider = {
-      // biome-ignore lint/correctness/useYield: throws before yielding
+      // eslint-disable-next-line require-yield -- throws before yielding
       async *stream() {
         throw new Error("boom");
       },

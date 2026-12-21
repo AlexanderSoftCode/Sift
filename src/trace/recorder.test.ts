@@ -48,7 +48,7 @@ test("one wall anchor and monotonic offsets, serialized tools hash and turn usag
     messages,
     registry: createRegistry([]),
     ctx: { ws: new Workspace(dir), reads: new ReadTracker() },
-    emit: recorder.record,
+    emit: (event) => recorder.record(event),
     provider: new ScriptedProvider([
       {
         chunks: ["delta"],
@@ -152,7 +152,7 @@ test("a short write stops recording, keeps the completed prefix and lets the age
     messages,
     registry: createRegistry([]),
     ctx: { ws: new Workspace(dir), reads: new ReadTracker() },
-    emit: recorder.record,
+    emit: (event) => recorder.record(event),
     provider: new ScriptedProvider([{ reply: text("ok") }]),
   });
   recorder.close();

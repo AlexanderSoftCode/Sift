@@ -88,7 +88,7 @@ export async function* streamSSE(
 ): AsyncGenerator<ProviderEvent> {
   let apiKey = await getApiKey(transport, signal, false);
   let refreshed = false;
-  for (let retry = 0; ; ) {
+  for (let retry = 0; ;) {
     let yielded = false;
     try {
       for await (const event of attempt(transport, format, apiKey, signal)) {

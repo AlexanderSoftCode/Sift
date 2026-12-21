@@ -24,7 +24,7 @@ export interface Picker<T extends Choice = Choice> {
 const line = (s: string) => sanitizeText(s).replace(/[\r\n\t]/g, " ");
 function index(cursor: Cursor, rows: readonly Choice[]) {
   const found = rows.findIndex((r) => r.id === cursor.focus);
-  return found >= 0 ? found : 0;
+  return Math.max(found, 0);
 }
 
 export function reducePicker<T extends Choice>(

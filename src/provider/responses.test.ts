@@ -16,8 +16,6 @@ const TOKEN = "eyJ-access-SECRET-0987654321";
 const ORIGIN = "https://api.test/v1/responses#gpt-test";
 const enc = new TextEncoder();
 
-type Part = string | "STALL";
-
 interface Call {
   readonly url: string;
   readonly body: Record<string, unknown>;
@@ -29,7 +27,7 @@ type Reply = (call: Call) => Response;
 
 const tracked = new WeakMap<Response, { cancelled: boolean }>();
 
-function stream(signal: AbortSignal, parts: readonly Part[]): Response {
+function stream(signal: AbortSignal, parts: readonly string[]): Response {
   const queue = [...parts];
   const state = { cancelled: false };
   const body = new ReadableStream<Uint8Array>({
@@ -65,7 +63,7 @@ function stream(signal: AbortSignal, parts: readonly Part[]): Response {
   return res;
 }
 
-function sse(parts: readonly Part[]): Reply {
+function sse(parts: readonly string[]): Reply {
   return (call) => stream(call.signal, parts);
 }
 
@@ -172,7 +170,7 @@ function setup(replies: Reply[], extra: Partial<OpenAICompatOptions> = {}) {
   const fetchFn: FetchLike = async (url, init) => {
     const call: Call = {
       url,
-      body: JSON.parse(String(init.body)),
+      body: JSON.parse(init.body as string),
       headers: new Headers(init.headers),
       signal: init.signal as AbortSignal,
     };
@@ -407,7 +405,7 @@ describe("request body", () => {
       model: "m",
       getApiKey: () => TOKEN,
       fetch: async (_url, init) => {
-        calls.push(JSON.parse(String(init.body)));
+        calls.push(JSON.parse(init.body as string));
         return stream(init.signal as AbortSignal, [
           'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n',
           "data: [DONE]\n\n",

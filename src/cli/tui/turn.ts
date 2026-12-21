@@ -27,7 +27,7 @@ export function createTurnView(
   const turn = {
     startedAt: Date.now(),
     status: "Thinking…",
-    onEvent(event: AgentEvent) {
+    onEvent: (event: AgentEvent) => {
       switch (event.type) {
         case "agent_start":
         case "agent_end":
