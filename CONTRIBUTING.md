@@ -18,7 +18,7 @@ bun run lint
 bun run format:check
 ```
 
-On every push and pull request, CI runs all four checks on Linux and the test suite on macOS. Both runners use the Bun version in `package.json` and run `bun test --parallel=4`. Use that command locally to reproduce a CI failure.
+On every pull request and every push to `main`, CI runs all four checks on Linux and the test suite on macOS. Both runners use the Bun version in `package.json` and run `bun test --parallel=4`. Use that command locally to reproduce a CI failure.
 
 - Use `bun test` or `bun test <file>`, never `bun run test`. There is no `test` script, so `bun run test` runs `/usr/bin/test`, which exits 0 without running anything.
 - `bun run lint` and `bun run format:check` never auto-fix. Lint fails on any warning.
