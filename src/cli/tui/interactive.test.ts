@@ -834,9 +834,14 @@ test("plan and API defaults stay distinct, a failed save keeps the picker open",
   await see("Saved effort default");
   await see("chatgpt/test-model · effort high · thinking");
   const file = path.join(dir, "defaults.json");
-  expect((await Bun.file(file).json()).configs["config.json"]).toEqual({
-    selection: { provider: "chatgpt", model: MODEL },
-    efforts: { chatgpt: { [MODEL]: "high" } },
+  expect(await Bun.file(file).json()).toEqual({
+    version: 1,
+    configs: {
+      "config.json": {
+        selection: { provider: "chatgpt", model: MODEL },
+        efforts: { chatgpt: { [MODEL]: "high" } },
+      },
+    },
   });
   s.stdin.send("/model\r");
   await see("→ ✓ test-model · default");

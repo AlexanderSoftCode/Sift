@@ -72,7 +72,7 @@ function error(status: number, body = "", headers: Record<string, string> = {}):
 }
 
 function times(n: number, reply: Reply): Reply[] {
-  return Array(n).fill(reply);
+  return Array<Reply>(n).fill(reply);
 }
 
 let seq = 0;
@@ -170,7 +170,7 @@ function setup(replies: Reply[], extra: Partial<OpenAICompatOptions> = {}) {
   const fetchFn: FetchLike = async (url, init) => {
     const call: Call = {
       url,
-      body: JSON.parse(init.body as string),
+      body: JSON.parse(init.body as string) as Record<string, unknown>,
       headers: new Headers(init.headers),
       signal: init.signal as AbortSignal,
     };
@@ -405,7 +405,7 @@ describe("request body", () => {
       model: "m",
       getApiKey: () => TOKEN,
       fetch: async (_url, init) => {
-        calls.push(JSON.parse(init.body as string));
+        calls.push(JSON.parse(init.body as string) as Record<string, unknown>);
         return stream(init.signal as AbortSignal, [
           'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n',
           "data: [DONE]\n\n",
@@ -448,7 +448,9 @@ describe("fixture replay", () => {
       },
       finishReason: "stop",
       model: "gpt-test",
-      rawUsage: expect.objectContaining({ output_tokens_details: { reasoning_tokens: 0 } }),
+      rawUsage: expect.objectContaining({
+        output_tokens_details: { reasoning_tokens: 0 },
+      }) as Record<string, unknown>,
       usage: callUsage({ inputTokens: 1200, outputTokens: 6, cacheReadTokens: 1024 }),
     });
   });
@@ -487,7 +489,9 @@ describe("fixture replay", () => {
       },
       finishReason: "tool_calls",
       model: "gpt-test",
-      rawUsage: expect.objectContaining({ output_tokens_details: { reasoning_tokens: 40 } }),
+      rawUsage: expect.objectContaining({
+        output_tokens_details: { reasoning_tokens: 40 },
+      }) as Record<string, unknown>,
       usage: callUsage({ inputTokens: 2048, outputTokens: 60, cacheReadTokens: 1920 }),
     });
   });

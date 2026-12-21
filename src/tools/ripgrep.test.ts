@@ -139,7 +139,10 @@ describe("runRipgrep", () => {
   test("exit 2 is error carrying rg's stderr", async () => {
     await put("a.ts");
     const result = await runRipgrep(rg, ["--files", "--glob", "{a"], ws);
-    expect(result).toMatchObject({ kind: "error", stderr: expect.stringContaining("unclosed") });
+    expect(result).toMatchObject({
+      kind: "error",
+      stderr: expect.stringContaining("unclosed") as string,
+    });
   });
 
   test("output larger than the pipe buffer does not deadlock", async () => {
@@ -219,7 +222,10 @@ describe("runRipgrep", () => {
 
     test.skipIf(asRoot)("do not mask a real error such as a bad glob", async () => {
       const result = await runRipgrep(rg, ["--files", "--glob", "{a"], ws);
-      expect(result).toMatchObject({ kind: "error", stderr: expect.stringContaining("unclosed") });
+      expect(result).toMatchObject({
+        kind: "error",
+        stderr: expect.stringContaining("unclosed") as string,
+      });
     });
   });
 

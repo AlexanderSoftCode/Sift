@@ -547,7 +547,11 @@ test("availability and discovery leave the plan notice for the first activation"
   );
   expect(providers.list()).toEqual([
     { name: "example", ready: true },
-    { name: "missing", ready: false, reason: expect.stringContaining("OTHER_KEY is not set") },
+    {
+      name: "missing",
+      ready: false,
+      reason: expect.stringContaining("OTHER_KEY is not set") as string,
+    },
     { name: "chatgpt", ready: true },
   ]);
   expect(providers.metadata("chatgpt", "gpt-5.4").contextWindow).toBeUndefined();
@@ -578,6 +582,6 @@ test("an inaccessible auth path only disables ChatGPT", () => {
   );
   expect(set.list()).toEqual([
     { name: "example", ready: true },
-    { name: "chatgpt", ready: false, reason: expect.stringContaining("ENOTDIR") },
+    { name: "chatgpt", ready: false, reason: expect.stringContaining("ENOTDIR") as string },
   ]);
 });

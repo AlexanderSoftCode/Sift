@@ -133,7 +133,7 @@ function setup(replies: Reply[], extra: Partial<OpenAICompatOptions> = {}) {
     const call: Call = {
       url,
       init,
-      body: JSON.parse(init.body as string),
+      body: JSON.parse(init.body as string) as Record<string, unknown>,
       headers: new Headers(init.headers),
       signal: init.signal as AbortSignal,
     };
@@ -287,7 +287,7 @@ describe("fixture replay", () => {
       model: "gpt-5.4-mini",
       rawUsage: expect.objectContaining({
         prompt_tokens_details: { cached_tokens: 1024, audio_tokens: 0 },
-      }),
+      }) as Record<string, unknown>,
       usage: callUsage({ inputTokens: 1200, outputTokens: 6, cacheReadTokens: 1024 }),
     });
   });

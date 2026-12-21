@@ -9,6 +9,7 @@ import { calls, type Script, ScriptedProvider, text, toolCall } from "../provide
 import type { Provider } from "../provider/types";
 import { UNKNOWN_USAGE } from "../provider/types";
 import { RipgrepNotFoundError, resolveRipgrep } from "../tools/ripgrep";
+import { LogRecord } from "../trace/schema";
 import { ONE_SHOT_NOTICE } from "./context";
 import { Defaults } from "./defaults";
 import type { CancelSignal, SignalSource } from "./exit";
@@ -19,6 +20,13 @@ import type { InteractiveOptions } from "./tui/interactive";
 import { TestScreen } from "./tui/test_screen";
 
 const KEY = "sk-test-0123456789";
+
+function parseLog(log: string): LogRecord[] {
+  return log
+    .trimEnd()
+    .split("\n")
+    .map((line) => LogRecord.parse(JSON.parse(line)));
+}
 
 class FakeSignals implements SignalSource {
   readonly listeners = new Map<CancelSignal, Set<() => void>>();
@@ -495,9 +503,13 @@ test("interactive defaults are scoped by config, provider and model, leaving one
   expect((await run()).settings?.model).toBe("test-model");
   await defaults.save("effort", { ...saved, effort: undefined });
   expect((await interactive([])).settings?.effort).toBeUndefined();
-  expect(
-    (await Bun.file(path.join(base, "defaults.json")).json()).configs["config.json"].efforts,
-  ).toBeUndefined();
+  expect(await Bun.file(path.join(base, "defaults.json")).json()).toEqual({
+    version: 1,
+    configs: {
+      "config.json": { selection: { provider: "second", model: "org/a" } },
+      "other.json": { efforts: { second: { "org/a": "low" } } },
+    },
+  });
   expect(defaults.effort({ provider: "constructor", model: "name" })).toBeUndefined();
   await other.load([]);
   expect(other.effort(saved)).toBe("low");
@@ -529,12 +541,9 @@ describe("event log", () => {
       };
       const r = await cli(["--config", configFile], provider, { ...interactivePrompt(), signals });
       expect(r.code).toBe(signal === "SIGTERM" ? 143 : 129);
-      const records = (await onlyLog())
-        .trimEnd()
-        .split("\n")
-        .map((line) => JSON.parse(line));
-      expect(records.slice(-2).map((r) => r.type)).toEqual(["turn_end", "agent_end"]);
-      expect(records.at(-1).data.kind).toBe("cancelled");
+      const records = parseLog(await onlyLog());
+      expect(records.at(-2)?.type).toBe("turn_end");
+      expect(records.at(-1)).toMatchObject({ type: "agent_end", data: { kind: "cancelled" } });
       expect(r.stderr).toBe("");
     },
   );
@@ -583,10 +592,7 @@ describe("event log", () => {
       },
     );
     expect(result.code).toBe(0);
-    const records = (await onlyLog())
-      .trimEnd()
-      .split("\n")
-      .map((line) => JSON.parse(line));
+    const records = parseLog(await onlyLog());
     expect(records.filter((r) => r.type === "run_start")).toHaveLength(1);
     expect(
       records.filter((r) => r.type === "message_end").map((r) => r.data.message.content),
@@ -604,8 +610,10 @@ describe("event log", () => {
     const log = await onlyLog();
     expect(log).not.toContain(KEY);
     expect(log).toContain("[redacted]");
-    const start = JSON.parse(log.split("\n")[0] ?? "");
-    expect(start.data.messages).toEqual(result.provider?.requests[0]?.messages);
+    expect(parseLog(log)[0]).toMatchObject({
+      type: "run_start",
+      data: { messages: result.provider?.requests[0]?.messages },
+    });
     expect(log).toContain('"type":"tool_end"');
   });
 
