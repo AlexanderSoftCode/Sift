@@ -55,19 +55,18 @@ export class LocalExecutor implements Executor {
     let outputDetached = false;
     let outputLimitHit = false;
     let terminating: Promise<void> | undefined;
+    let forceKill = false;
     const terminate = (graceful: boolean): Promise<void> => {
-      if (!graceful) {
-        signalGroup(pgid, "SIGKILL");
-      }
+      // Abort or output overflow can interrupt an in-progress SIGTERM grace period.
+      if (!graceful) forceKill = true;
       terminating ??= (async () => {
         if (graceful) {
-          signalGroup(pgid, "SIGTERM");
-          if (await waitGone(pgid, this.killGraceMs)) {
-            return;
-          }
+          if (!(await signalGroup(pgid, "SIGTERM"))) return;
+          if (await waitGone(pgid, this.killGraceMs, () => forceKill)) return;
         }
-        signalGroup(pgid, "SIGKILL");
-        await waitGone(pgid, REAP_LIMIT_MS);
+        if (await signalGroup(pgid, "SIGKILL")) {
+          await waitGone(pgid, REAP_LIMIT_MS);
+        }
       })();
       // Timer and abort callbacks can start termination before we await it.
       terminating.catch(() => undefined);
@@ -97,7 +96,7 @@ export class LocalExecutor implements Executor {
       });
       await proc.exited;
       clearTimeout(timer);
-      if (!terminating && groupAlive(pgid)) {
+      if (!terminating && (await signalGroup(pgid, 0))) {
         backgroundKilled = true;
         void terminate(true);
       }
@@ -166,35 +165,30 @@ async function drain(
   }
 }
 
-function groupAlive(pgid: number): boolean {
-  try {
-    process.kill(-pgid, 0);
-  } catch (err: unknown) {
-    if ((err as NodeJS.ErrnoException)?.code === "ESRCH") {
-      return false;
-    }
-    throw err;
-  }
-  return true;
-}
-
-async function waitGone(pgid: number, ms: number): Promise<boolean> {
+async function waitGone(pgid: number, ms: number, interrupted?: () => boolean): Promise<boolean> {
   const deadline = performance.now() + ms;
-  while (groupAlive(pgid)) {
-    if (performance.now() >= deadline) {
-      return false;
-    }
+  while (await signalGroup(pgid, 0, deadline)) {
+    if (interrupted?.() || performance.now() >= deadline) return false;
     await Bun.sleep(POLL_MS);
   }
   return true;
 }
 
-function signalGroup(pgid: number, signal: NodeJS.Signals): void {
-  try {
-    process.kill(-pgid, signal);
-  } catch (err: unknown) {
-    if ((err as NodeJS.ErrnoException)?.code !== "ESRCH") {
-      throw err;
+async function signalGroup(
+  pgid: number,
+  signal: NodeJS.Signals | 0,
+  deadline = performance.now() + REAP_LIMIT_MS,
+): Promise<boolean> {
+  for (;;) {
+    try {
+      process.kill(-pgid, signal);
+      return true;
+    } catch (err: unknown) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === "ESRCH") return false;
+      // macOS can report EPERM while the last group members are being reaped.
+      if (code !== "EPERM" || performance.now() >= deadline) throw err;
+      await Bun.sleep(POLL_MS);
     }
   }
 }

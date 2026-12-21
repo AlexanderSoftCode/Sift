@@ -18,6 +18,8 @@ bun run lint
 bun run format:check
 ```
 
+On every push and pull request, CI runs all four checks on Linux and the test suite on macOS. Both runners use the Bun version in `package.json` and run `bun test --parallel=4`. Use that command locally to reproduce a CI failure.
+
 - Use `bun test` or `bun test <file>`, never `bun run test`. There is no `test` script, so `bun run test` runs `/usr/bin/test`, which exits 0 without running anything.
 - `bun run lint` and `bun run format:check` never auto-fix. Lint fails on any warning.
 - `bun run lint` runs Biome on `src` and `scripts`, then two scripts. `scripts/check-suppressions.ts` bans suppression comments in production code and requires a reason on `@ts-expect-error` in tests. `scripts/check-home-paths.ts` bans real home paths; use `/home/user` in fixtures.
