@@ -16,6 +16,7 @@ import type { Output } from "./output";
 
 export const CHATGPT_BASE_URL = "https://api.openai.com/v1";
 export const PLAN_NOTICE = `using your ChatGPT plan; usage limits apply, manage them at ${MANAGE_USAGE_URL}`;
+export const WINDOWS_CHATGPT_UNAVAILABLE = "ChatGPT sign-in is unavailable on Windows";
 const NON_CHAT_MODEL = /^(text-embedding-|tts-|dall-e-|whisper-|gpt-image-|omni-moderation-)/;
 
 export type ProviderSettings = { readonly effort?: string } & (
@@ -60,7 +61,11 @@ export class ProviderSet {
       }
     }
     this.dir = defaultAuthDir(opts.env);
-    // Registration is independent of availability, including inside the auth directory.
+    if (contains(opts.root, this.dir)) {
+      throw new ConfigError(
+        `the workspace ${opts.root} contains the ChatGPT sign-in (${this.dir}); start sift in a project directory so its tools cannot read it`,
+      );
+    }
     try {
       const tokens = loadAuth(this.dir)?.tokens;
       if (tokens) {
@@ -71,7 +76,14 @@ export class ProviderSet {
       // An unusable sign-in is reported only when checking ChatGPT.
       if (!(err instanceof AuthError) && !isFileError(err)) throw err;
     }
-    this.chat = new ChatGPTSession({ dir: this.dir, client: opts.client ?? new AuthClient() });
+    this.chat = new ChatGPTSession({
+      dir: this.dir,
+      client: opts.client ?? new AuthClient(),
+      onTokens: (tokens) => {
+        opts.out.redact(tokens.access);
+        opts.out.redact(tokens.refresh);
+      },
+    });
   }
 
   private check(name: string) {
@@ -86,14 +98,9 @@ export class ProviderSet {
         );
       return;
     }
-    if (process.platform === "win32")
-      throw new ConfigError("ChatGPT sign-in is unavailable on Windows");
-    if (contains(this.opts.root, this.dir))
-      throw new ConfigError(
-        `the workspace ${this.opts.root} contains the ChatGPT sign-in (${this.dir}); start sift in a project directory so its tools cannot read it`,
-      );
+    if (process.platform === "win32") throw new ConfigError(WINDOWS_CHATGPT_UNAVAILABLE);
     try {
-      this.opts.out.redact(this.chat.currentAccessToken());
+      this.chat.currentAccessToken();
     } catch (err) {
       if (err instanceof AuthError) throw new ConfigError(err.message, { cause: err });
       if (isFileError(err))
@@ -127,9 +134,7 @@ export class ProviderSet {
 
   private readonly token: ChatGPTSession["getAccessToken"] = async (request) => {
     try {
-      const token = await this.chat.getAccessToken(request);
-      this.opts.out.redact(token);
-      return token;
+      return await this.chat.getAccessToken(request);
     } catch (err) {
       if (err instanceof AuthError) throw new APIError("auth", err.message, { cause: err });
       throw err;
@@ -204,15 +209,24 @@ function isFileError(err: unknown): err is NodeJS.ErrnoException {
 }
 
 function contains(root: string, dir: string): boolean {
-  const real = (p: string) => {
-    try {
-      return realpathSync(p);
-    } catch {
-      return path.resolve(p);
-    }
-  };
-  const rel = path.relative(real(root), real(dir));
+  const rel = path.relative(realPathOrAncestor(root), realPathOrAncestor(dir));
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+function realPathOrAncestor(p: string): string {
+  const missing: string[] = [];
+  let current = path.resolve(p);
+  for (;;) {
+    try {
+      return path.join(realpathSync(current), ...missing);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      const parent = path.dirname(current);
+      if ((code !== "ENOENT" && code !== "ENOTDIR") || parent === current) return path.resolve(p);
+      missing.unshift(path.basename(current));
+      current = parent;
+    }
+  }
 }
 
 export type { ModelInfo };

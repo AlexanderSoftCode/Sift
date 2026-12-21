@@ -57,6 +57,7 @@ export interface SessionOptions {
   readonly client?: AuthClient;
   readonly lock?: LockOptions;
   readonly uid?: number;
+  readonly onTokens?: (tokens: Tokens) => void;
 }
 
 export class ChatGPTSession {
@@ -71,7 +72,9 @@ export class ChatGPTSession {
 
   /** Validate the stored sign-in for startup and redaction without refreshing it. */
   currentAccessToken(): string {
-    return usable(this.load()).tokens.access;
+    const { tokens } = usable(this.load());
+    this.opts.onTokens?.(tokens);
+    return tokens.access;
   }
 
   async getAccessToken(
@@ -79,6 +82,7 @@ export class ChatGPTSession {
   ): Promise<string> {
     const { tokens } = usable(this.load());
     if (!opts.force && tokens.expiresAt - this.client.now() > REFRESH_MARGIN_MS) {
+      this.opts.onTokens?.(tokens);
       this.lastAccess = tokens.access;
       return tokens.access;
     }
@@ -100,8 +104,12 @@ export class ChatGPTSession {
         const state = usable(this.load());
         const { tokens } = state;
         if (rejected === undefined) {
-          if (tokens.expiresAt - this.client.now() > REFRESH_MARGIN_MS) return tokens.access;
+          if (tokens.expiresAt - this.client.now() > REFRESH_MARGIN_MS) {
+            this.opts.onTokens?.(tokens);
+            return tokens.access;
+          }
         } else if (tokens.access !== rejected) {
+          this.opts.onTokens?.(tokens);
           return tokens.access;
         }
         return this.exchange(state);
@@ -132,6 +140,7 @@ export class ChatGPTSession {
       );
     }
     saveAuth(this.dir, { ...state, tokens }, { uid: this.opts.uid });
+    this.opts.onTokens?.(tokens);
     if (!hasPlanScope(tokens.scope)) throw new AuthError(NO_PLAN_SCOPE);
     return tokens.access;
   }

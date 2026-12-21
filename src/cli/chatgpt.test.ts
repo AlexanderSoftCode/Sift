@@ -231,7 +231,7 @@ describe("ChatGPT mode", () => {
     expect(r.stderr).toBe("sift: error: provider: rejected [redacted]\n");
   });
 
-  test("a 401 refreshes the session and both tokens stay redacted", async () => {
+  test("a 401 refreshes the session and access and refresh tokens stay redacted", async () => {
     saveAuth(authDir, { ...SIGNED_IN, noticeShown: true });
     fake.token = () => tokenReply(2);
     const headers: (string | null)[] = [];
@@ -244,7 +244,7 @@ describe("ChatGPT mode", () => {
           fetch: async (_url, init) => {
             headers.push(new Headers(init.headers).get("authorization"));
             if (headers.length === 1) return json({ error: { message: "expired" } }, 401);
-            return json({ error: { message: `rejected ${TOKEN} and access-2` } }, 400);
+            return json({ error: { message: `rejected ${TOKEN}, access-2, and refresh-2` } }, 400);
           },
         });
       },
@@ -252,7 +252,7 @@ describe("ChatGPT mode", () => {
     expect(headers).toEqual([`Bearer ${TOKEN}`, "Bearer access-2"]);
     expect(loadAuth(authDir)?.tokens?.refresh).toBe("refresh-2");
     expect(r.code).toBe(1);
-    expect(r.stderr).toContain("rejected [redacted] and [redacted]");
+    expect(r.stderr).toContain("rejected [redacted], [redacted], and [redacted]");
   });
 
   test("a sign-in that expired while running is an auth error from the provider", async () => {
@@ -293,7 +293,48 @@ describe("ChatGPT mode", () => {
     ]);
   });
 
-  test("API-key mode is unaffected by a workspace containing the sign-in", async () => {
+  test("API-key mode refuses a workspace containing the auth folder, even before sign-in", async () => {
+    writeFileSync(
+      configFile,
+      JSON.stringify({
+        provider: "example",
+        model: "m",
+        providers: { example: { baseUrl: "https://api.example.com/v1", apiKeyEnv: "K" } },
+      }),
+    );
+    let created = false;
+    const expected = [
+      2,
+      `sift: the workspace ${base} contains the ChatGPT sign-in (${authDir}); start sift in a project directory so its tools cannot read it\n`,
+    ];
+
+    // Before any auth folder exists at all
+    const withoutAuth = await cli(["-p", "x", "--config", configFile], {
+      cwd: base,
+      env: { XDG_CONFIG_HOME: xdg, K: "sk-0123456789" },
+      createProvider: () => {
+        created = true;
+        return new ScriptedProvider([{ reply: text("nope") }]);
+      },
+    });
+    expect([withoutAuth.code, withoutAuth.stderr]).toEqual(expected);
+
+    // With auth.json present
+    saveAuth(authDir, SIGNED_IN);
+    const withAuth = await cli(["-p", "x", "--config", configFile], {
+      cwd: base,
+      env: { XDG_CONFIG_HOME: xdg, K: "sk-0123456789" },
+      createProvider: () => {
+        created = true;
+        return new ScriptedProvider([{ reply: text("nope") }]);
+      },
+    });
+    expect([withAuth.code, withAuth.stderr]).toEqual(expected);
+    expect(created).toBe(false);
+    expect(loadAuth(authDir)?.noticeShown).toBe(false);
+  });
+
+  test("API-key mode redacts saved ChatGPT tokens in a project workspace", async () => {
     saveAuth(authDir, SIGNED_IN);
     writeFileSync(
       configFile,
@@ -304,7 +345,7 @@ describe("ChatGPT mode", () => {
       }),
     );
     const r = await cli(["-p", "x", "--config", configFile], {
-      cwd: base,
+      cwd: root,
       env: { XDG_CONFIG_HOME: xdg, K: "sk-0123456789" },
       createProvider: () => new ScriptedProvider([{ reply: text(`${TOKEN} refresh-0`) }]),
     });
@@ -442,6 +483,36 @@ describe("sift login and logout", () => {
       1,
       `sift: ${file} is readable by other users; run: chmod 600 ${file}\n`,
     ]);
+  });
+
+  test("login and logout refuse Windows before starting a server or creating auth.json", async () => {
+    const original = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    let opened = false;
+    try {
+      const loginRes = await cli(["login"], {
+        auth: {
+          client: fake.client({ now: Date.now }),
+          port: 0,
+          openBrowser: () => {
+            opened = true;
+          },
+        },
+      });
+      const logoutRes = await cli(["logout"]);
+      expect([loginRes.code, loginRes.stderr]).toEqual([
+        1,
+        "sift: ChatGPT sign-in is unavailable on Windows\n",
+      ]);
+      expect([logoutRes.code, logoutRes.stderr]).toEqual([
+        1,
+        "sift: ChatGPT sign-in is unavailable on Windows\n",
+      ]);
+      expect(opened).toBe(false);
+      expect(loadAuth(authDir)).toBeUndefined();
+    } finally {
+      if (original) Object.defineProperty(process, "platform", original);
+    }
   });
 });
 

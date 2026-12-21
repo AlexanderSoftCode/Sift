@@ -213,22 +213,20 @@ export async function login(opts: LoginOptions): Promise<LoginResult> {
 export async function logout(opts: LogoutOptions): Promise<LogoutResult> {
   const store = { uid: opts.uid };
   if (loadAuth(opts.dir, store) === undefined) return { wasSignedIn: false, revoked: false };
-  return withFileLock(
+  const captured = await withFileLock(
     path.join(opts.dir, LOCK_FILE),
     async () => {
       const current = loadAuth(opts.dir, store);
-      if (!isSignedIn(current)) return { wasSignedIn: false, revoked: false };
-      let revoked = false;
-      try {
-        revoked = await revoke(opts, current.tokens.refresh, current.clientId);
-      } finally {
-        const { tokens: _, ...rest } = current;
-        saveAuth(opts.dir, rest, store);
-      }
-      return { wasSignedIn: true, revoked };
+      if (!isSignedIn(current)) return undefined;
+      const { tokens, ...rest } = current;
+      saveAuth(opts.dir, rest, store);
+      return { refresh: tokens.refresh, clientId: current.clientId };
     },
     { signal: opts.signal },
   );
+  if (captured === undefined) return { wasSignedIn: false, revoked: false };
+  const revoked = await revoke(opts, captured.refresh, captured.clientId);
+  return { wasSignedIn: true, revoked };
 }
 
 async function revoke(opts: LogoutOptions, token: string, clientId: string): Promise<boolean> {

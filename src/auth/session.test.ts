@@ -266,6 +266,34 @@ describe("getAccessToken", () => {
     expect(String((err as Error).message)).not.toContain("refresh-0");
     expect(String((err as Error).message)).not.toContain("access-0");
   });
+
+  test("onTokens reports rotated tokens both on refresh and when reused from another session", async () => {
+    const { dir } = setup();
+    rotating();
+    const seenA: string[] = [];
+    const seenB: string[] = [];
+    const a = new ChatGPTSession({
+      dir,
+      client: fake.client({ now: () => now }),
+      lock: { pollMs: 5, timeoutMs: 2000 },
+      onTokens: (t) => seenA.push(`${t.access}:${t.refresh}`),
+    });
+    const b = new ChatGPTSession({
+      dir,
+      client: fake.client({ now: () => now }),
+      lock: { pollMs: 5, timeoutMs: 2000 },
+      onTokens: (t) => seenB.push(`${t.access}:${t.refresh}`),
+    });
+
+    expect(await b.getAccessToken()).toBe("access-0");
+    now = NOW + 3_600_000;
+    expect(await a.getAccessToken()).toBe("access-1");
+    expect(seenA).toEqual(["access-1:refresh-1"]);
+
+    expect(await b.getAccessToken({ force: true })).toBe("access-1");
+    expect(seenB).toEqual(["access-0:refresh-0", "access-1:refresh-1"]);
+    expect(refreshes()).toHaveLength(1);
+  });
 });
 
 describe("claimPlanNotice", () => {

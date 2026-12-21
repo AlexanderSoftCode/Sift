@@ -18,7 +18,7 @@ import { Defaults } from "./defaults";
 import { type CancelSignal, EXIT, exitCodeFor, SIGNAL_NUMBERS, type SignalSource } from "./exit";
 import { Output, type OutputStream, Renderer } from "./output";
 import { SYSTEM_PROMPT } from "./prompt";
-import { ProviderSet, type ProviderSettings } from "./providers";
+import { ProviderSet, type ProviderSettings, WINDOWS_CHATGPT_UNAVAILABLE } from "./providers";
 import { Session } from "./session";
 import type { InteractiveInput, InteractiveOptions } from "./tui/interactive";
 
@@ -283,6 +283,10 @@ async function runAuthCommand(
   opts: CliOptions,
   out: Output,
 ): Promise<number> {
+  if (process.platform === "win32") {
+    out.info(`sift: ${WINDOWS_CHATGPT_UNAVAILABLE}`);
+    return EXIT.error;
+  }
   const controller = new AbortController();
   const listeners = (Object.keys(SIGNAL_NUMBERS) as CancelSignal[]).map((signal) => {
     const listener = () => controller.abort(new AuthError("cancelled"));
