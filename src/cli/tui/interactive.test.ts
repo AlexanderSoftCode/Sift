@@ -100,7 +100,7 @@ interface SessionOptions {
   readonly registry?: ToolRegistry;
   readonly contextFile?: ContextFile;
   readonly createProvider?: (model: string) => Provider;
-  /** Snapshot scrollback + screen after every write */
+  /** Snapshot scrollback + screen, and the inline-code shading, after every write */
   readonly record?: boolean;
 }
 
@@ -109,6 +109,7 @@ function startSession(opts: SessionOptions) {
   const stdin = new FakeStdin();
   const raw: string[] = [];
   const frames: Promise<string[]>[] = [];
+  const shaded: Promise<string[]>[] = [];
   const resizeListeners = new Set<() => void>();
   const stdout = {
     get columns() {
@@ -120,7 +121,10 @@ function startSession(opts: SessionOptions) {
     write(chunk: string) {
       screen.write(chunk);
       raw.push(chunk);
-      if (opts.record) frames.push(allLines(screen));
+      if (opts.record) {
+        frames.push(allLines(screen));
+        shaded.push(shadedText(screen));
+      }
       return true;
     },
   };
@@ -157,6 +161,7 @@ function startSession(opts: SessionOptions) {
     stdin,
     raw,
     frames,
+    shaded,
     signals,
     done,
     resizeListeners,
@@ -185,6 +190,14 @@ function startSession(opts: SessionOptions) {
 
 function allLines(screen: TestScreen): Promise<string[]> {
   return screen.lines();
+}
+
+/** The text on the inline-code background, one entry per row that has any. */
+async function shadedText(screen: TestScreen): Promise<string[]> {
+  return (await screen.cells()).flatMap((row) => {
+    const cells = row.filter((c) => c.style.includes("bg:236"));
+    return cells.length > 0 ? [cells.map((c) => c.char).join("")] : [];
+  });
 }
 
 async function waitFor(
@@ -356,6 +369,39 @@ describe("runInteractive (regression specs)", () => {
     expect(all[lastOfSecond + 1]).toBe("");
     expect(all[lastOfSecond + 2]).toStartWith("  w0061");
     expectWordsNeverVanish(frames);
+    await s.exit();
+  });
+
+  test("wrapped inline code and bash commands shade only their own text, streaming and redrawn", async () => {
+    const bash = defineTool({
+      name: "bash",
+      description: "Run a command.",
+      args: z.object({ command: z.string() }),
+      execute: async () => "ok",
+    });
+    const command = "printf alpha beta gamma delta epsilon zeta eta theta iota kappa";
+    const code = "stock <= threshold && stock > 0 && !discontinued";
+    const reply = `- both cases pass silently and poison it, which filters rows on \`${code}\` w0001`;
+    const s = startSession({
+      cols: 60,
+      rows: 24,
+      registry: createRegistry([bash]),
+      provider: new PacedProvider([
+        { reply: calls(toolCall("c1", "bash", { command })) },
+        { chunks: chunked(reply, 6) },
+      ]),
+      record: true,
+    });
+
+    await s.ask("go");
+    for (const row of (await Promise.all(s.shaded)).flat()) expect(row).toBe(row.trim());
+    const streamed = await shadedText(s.screen);
+    expect(streamed).toHaveLength(4);
+    expect(streamed.join(" ")).toBe(`${command} ${code}`);
+
+    s.resize(60, 23);
+    await waitFor(s.screen, () => s.raw.at(-1)?.includes("\x1b[3J") === true);
+    expect(await shadedText(s.screen)).toEqual(streamed);
     await s.exit();
   });
 

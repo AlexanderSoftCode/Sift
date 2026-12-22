@@ -4,6 +4,7 @@ import { computeDiff, type DiffLine } from "../diff";
 const RESET = "\x1b[0m";
 const NBSP = "\u00a0";
 const OSC8_CLOSE = "\x1b]8;;\x07";
+const STYLE_OR_LINK = /\p{Cc}\[[\d;]*m|\p{Cc}\]8;\P{Cc}*\p{Cc}/gu;
 
 export const ansi = {
   reset: RESET,
@@ -197,6 +198,28 @@ export function wrapCode(text: string, width: number): string[] {
   })
     .split("\n")
     .map((row) => row.replaceAll(NBSP, " "));
+}
+
+/**
+ * Close the styles and link still open at the end of each row and reopen them on the next, so an
+ * indent or erase-line between rows is not painted. Bun.wrapAnsi leaves 256-color codes open.
+ */
+export function closeRowStyles(rows: readonly string[]): string[] {
+  const open = new Set<string>();
+  let link = "";
+  return rows.map((row) => {
+    if (row === "") return row;
+    const reopen = `${link}${[...open].join("")}`;
+    for (const [seq] of row.matchAll(STYLE_OR_LINK)) {
+      if (seq === RESET) open.clear();
+      else if (seq.startsWith("\x1b]")) link = seq === OSC8_CLOSE ? "" : seq;
+      else {
+        open.delete(seq);
+        open.add(seq);
+      }
+    }
+    return `${reopen}${row}${open.size > 0 ? RESET : ""}${link === "" ? "" : OSC8_CLOSE}`;
+  });
 }
 
 /** Expand tabs and drop control bytes, which have no cell width and would desync the screen. */

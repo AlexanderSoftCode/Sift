@@ -1,6 +1,12 @@
 import { Terminal } from "@xterm/headless";
 import type { TerminalOutput } from "./interactive";
 
+export interface StyledCell {
+  readonly char: string;
+  /** Colors and attributes as text, "" for an unstyled cell. */
+  readonly style: string;
+}
+
 export class TestScreen implements TerminalOutput {
   private readonly term: Terminal;
   private pending: Promise<void> = Promise.resolve();
@@ -55,6 +61,27 @@ export class TestScreen implements TerminalOutput {
     return Array.from(
       { length: buf.baseY + this.term.rows },
       (_, i) => buf.getLine(i)?.translateToString(true) ?? "",
+    );
+  }
+
+  /** Every cell of scrollback and screen, blank ones included, so stray backgrounds show up. */
+  async cells(): Promise<StyledCell[][]> {
+    await this.pending;
+    const buf = this.term.buffer.active;
+    return Array.from({ length: buf.baseY + this.term.rows }, (_, y) =>
+      Array.from({ length: this.term.cols }, (_, x) => {
+        const cell = buf.getLine(y)?.getCell(x);
+        if (!cell) return { char: " ", style: "" };
+        const style = [
+          cell.isBgDefault() ? "" : `bg:${cell.getBgColor()}`,
+          cell.isFgDefault() ? "" : `fg:${cell.getFgColor()}`,
+          cell.isBold() ? "bold" : "",
+          cell.isItalic() ? "italic" : "",
+          cell.isUnderline() ? "underline" : "",
+          cell.isStrikethrough() ? "strikethrough" : "",
+        ];
+        return { char: cell.getChars() || " ", style: style.filter(Boolean).join(" ") };
+      }),
     );
   }
 

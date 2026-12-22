@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { renderMarkdown } from "./markdown";
+import { MainScreen } from "./screen";
+import { TestScreen } from "./test_screen";
 import { formatFileChange } from "./theme";
 
 describe("renderMarkdown", () => {
@@ -133,6 +135,64 @@ describe("renderMarkdown block layout", () => {
     expect(body[0]?.startsWith("    const ")).toBe(true);
     const shown = body.flatMap((row) => row.trim().split(" "));
     expect(shown).toEqual(code.trim().split(" "));
+  });
+});
+
+describe("styles that span rows", () => {
+  const CODE = "bg:236 fg:215";
+  // The styled words are in capitals, everything around them is not.
+  test.each([
+    ["inline code", "- some text `STOCK <= THRESHOLD OR MORE` end", CODE],
+    ["inline code in a table", "| a | b |\n|--|--|\n| `STOCK <= THRESHOLD OR MORE` | b |", CODE],
+    ["inline code in a quote", "> some text `STOCK <= THRESHOLD OR MORE` end", CODE],
+    ["inline code in bold", "some text **`STOCK <= THRESHOLD OR MORE`** end", `${CODE} bold`],
+    ["bold", "- some text **STOCK UNDER THRESHOLD OR MORE** end", "bold"],
+    ["bold over a line break", "- some **STOCK\n  THRESHOLD** end", "bold"],
+    ["strikethrough", "- some ~~STOCK UNDER THRESHOLD OR MORE~~ end", "fg:244 strikethrough"],
+    ["a link", "- some [STOCK UNDER THRESHOLD OR MORE](https://e.com) end", "fg:80 underline"],
+  ])("%s keeps its style on every row and off the margins", async (_, md, style) => {
+    const term = new TestScreen(30, 12);
+    const screen = new MainScreen(term);
+    const check = async () => {
+      const rows = await term.cells();
+      const styled = rows.filter((row) => row.some((c) => /[A-Z]/.test(c.char)));
+      expect(styled.length).toBeGreaterThan(1);
+      const capitals = styled.flat().filter((c) => /[A-Z]/.test(c.char));
+      expect([...new Set(capitals.map((c) => c.style))]).toEqual([style]);
+      for (const row of rows) {
+        const text = row.map((c) => c.char).join("");
+        const margins = [
+          ...row.slice(0, text.length - text.trimStart().length),
+          ...row.slice(text.trimEnd().length),
+        ];
+        // Bold and text color don't show on a blank cell.
+        expect(margins.filter((c) => /bg|underline|strikethrough/.test(c.style))).toEqual([]);
+      }
+    };
+
+    for (let end = 1; end <= md.length; end++) {
+      const lines = renderMarkdown(md.slice(0, end), { workspaceRoot: "/repo", cols: 30 });
+      screen.render([...lines.split("\n"), "", "footer"]);
+    }
+    await check();
+    screen.render([...renderMarkdown(md, { workspaceRoot: "/repo", cols: 30 }).split("\n")], {
+      full: true,
+    });
+    await check();
+  });
+
+  test("a link over a line break leaves the next row's indent out of the link", () => {
+    const rows = renderMarkdown("- some [one\n  two](https://e.com) end", {
+      workspaceRoot: "/repo",
+      cols: 30,
+    }).split("\n");
+    const open = "\x1b]8;;https://e.com\x07";
+    const close = "\x1b]8;;\x07";
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.split(open)).toHaveLength(2);
+      expect(row.lastIndexOf(close)).toBeGreaterThan(row.indexOf(open));
+    }
   });
 });
 

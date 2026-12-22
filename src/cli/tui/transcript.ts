@@ -2,7 +2,14 @@ import path from "node:path";
 import type { FileChange } from "../../tools/registry";
 import type { ContextFile } from "../context";
 import { renderMarkdown } from "./markdown";
-import { ansi, fileLink, formatFileChange, truncateEnd, workspaceRow } from "./theme";
+import {
+  ansi,
+  closeRowStyles,
+  fileLink,
+  formatFileChange,
+  truncateEnd,
+  workspaceRow,
+} from "./theme";
 
 const PAD = "  ";
 const MAX_REASONING_LINES = 10;
@@ -245,7 +252,9 @@ function wrapHanging(line: string, cols: number, hang: number): string[] {
   const width = Math.max(8, cols - indent - PAD.length - hang);
   const first = Math.max(8, cols - indent - PAD.length);
   if (Bun.stringWidth(content) <= first) return [`${" ".repeat(indent)}${content}`];
-  const rows = Bun.wrapAnsi(content, width, { hard: true, wordWrap: true }).split("\n");
+  const rows = closeRowStyles(
+    Bun.wrapAnsi(content, width, { hard: true, wordWrap: true }).split("\n"),
+  );
   return rows.map((row, i) => `${" ".repeat(i === 0 ? indent : indent + hang)}${row}`);
 }
 

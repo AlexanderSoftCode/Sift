@@ -1,5 +1,5 @@
 import path from "node:path";
-import { ansi, fileLink, osc8Link, stripControl, wrapCode } from "./theme";
+import { ansi, closeRowStyles, fileLink, osc8Link, stripControl, wrapCode } from "./theme";
 
 const LEFT_PADDING = 2;
 const RIGHT_PADDING = 2;
@@ -297,7 +297,9 @@ function layoutFlow(flow: Flow, width: number): string[] {
           : Bun.wrapAnsi(source, avail, { hard: true, wordWrap: true }).split("\n");
     rows.push(...wrapped);
   }
-  return rows.map((row, i) => `${i === 0 ? flow.first : flow.rest}${row === "" ? "" : style(row)}`);
+  return closeRowStyles(rows).map(
+    (row, i) => `${i === 0 ? flow.first : flow.rest}${row === "" ? "" : style(row)}`,
+  );
 }
 
 function layoutTable(table: Table, width: number): string[] {
@@ -325,7 +327,7 @@ function layoutTable(table: Table, width: number): string[] {
       const lines =
         Bun.stringWidth(text) <= w
           ? [text]
-          : Bun.wrapAnsi(text, w, { hard: true, wordWrap: true }).split("\n");
+          : closeRowStyles(Bun.wrapAnsi(text, w, { hard: true, wordWrap: true }).split("\n"));
       return { lines, align: cell?.align, w };
     });
     const height = Math.max(...cells.map((c) => c.lines.length));
