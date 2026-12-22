@@ -26,6 +26,18 @@ On every pull request and every push to `main`, CI runs all four checks on Linux
 - `bunfig.toml` holds the lint rules, the format settings and the import boundaries between folders (tests are exempt). `no-restricted-syntax` bans double casts everywhere and weak assertions in tests. An override replaces a rule's whole setting, so the tests' `no-restricted-syntax` repeats the double-cast entry.
 - `bun lint` and `bun fmt` replace ESLint and Prettier; typescript-eslint doesn't support TypeScript 7.
 
+## Code map
+
+- `src/cli/`: startup, config and sessions. `run.ts` wires everything together, and `tui/` is the interactive UI.
+- `src/agent/`: the agent loop and its typed events. It sees only provider types and errors, and `tools/registry`.
+- `src/tools/`: one file per tool, dispatched through `registry.ts`.
+- `src/exec/`: runs commands as process groups.
+- `src/provider/`: model API clients, streaming, retries and the model catalog.
+- `src/auth/`: Sign in with ChatGPT.
+- `src/trace/`: records and reads the event log.
+
+Import boundaries between these folders are enforced in `bunfig.toml`.
+
 ## Code conventions
 
 - **One file per tool** (`src/tools/<tool>.ts`). Order: imports, constants, error classes, Zod args schema, `defineTool(...)`, exported executor, private helpers. Executors take typed args (`z.infer`) and never parse.
