@@ -251,7 +251,8 @@ function wrapHanging(line: string, cols: number, hang: number): string[] {
   const indent = PAD.length + lead;
   const width = Math.max(8, cols - indent - PAD.length - hang);
   const first = Math.max(8, cols - indent - PAD.length);
-  if (Bun.stringWidth(content) <= first) return [`${" ".repeat(indent)}${content}`];
+  if (!content.includes("\n") && Bun.stringWidth(content) <= first)
+    return [`${" ".repeat(indent)}${content}`];
   const rows = closeRowStyles(
     Bun.wrapAnsi(content, width, { hard: true, wordWrap: true }).split("\n"),
   );

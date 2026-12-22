@@ -405,6 +405,23 @@ describe("runInteractive (regression specs)", () => {
     await s.exit();
   });
 
+  test("every line of a multi-line error is indented under the first", async () => {
+    const provider: Provider = {
+      async *stream() {
+        await Bun.sleep(20);
+        yield { type: "text_delta", text: "partial" };
+        throw new Error("upstream failed\ntry again later");
+      },
+    };
+    const s = startSession({ cols: 60, rows: 12, provider });
+    await s.ask("go");
+    const all = await allLines(s.screen);
+    const first = all.findIndex((l) => l.includes("upstream failed"));
+    expect(all[first]).toStartWith("  ✗ ");
+    expect(all[first + 1]).toBe("    try again later");
+    await s.exit();
+  });
+
   test("a single list item longer than 14 rows never vanishes while still streaming", async () => {
     const reply = `- ${words(1, 160).join(" ")}`;
     const s = startSession({

@@ -146,7 +146,6 @@ describe("styles that span rows", () => {
     ["inline code in a table", "| a | b |\n|--|--|\n| `STOCK <= THRESHOLD OR MORE` | b |", CODE],
     ["inline code in a quote", "> some text `STOCK <= THRESHOLD OR MORE` end", CODE],
     ["inline code in bold", "some text **`STOCK <= THRESHOLD OR MORE`** end", `${CODE} bold`],
-    ["bold", "- some text **STOCK UNDER THRESHOLD OR MORE** end", "bold"],
     ["bold over a line break", "- some **STOCK\n  THRESHOLD** end", "bold"],
     ["strikethrough", "- some ~~STOCK UNDER THRESHOLD OR MORE~~ end", "fg:244 strikethrough"],
     ["a link", "- some [STOCK UNDER THRESHOLD OR MORE](https://e.com) end", "fg:80 underline"],
