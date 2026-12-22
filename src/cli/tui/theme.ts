@@ -6,33 +6,39 @@ const NBSP = "\u00a0";
 const OSC8_CLOSE = "\x1b]8;;\x07";
 const STYLE_OR_LINK = /\p{Cc}\[[\d;]*m|\p{Cc}\]8;\P{Cc}*\p{Cc}/gu;
 
+/** Style text. Every span ends in a full reset, so the style resumes after a span nested in it. */
+function sgr(codes: string): (s: string) => string {
+  const open = `\x1b[${codes}m`;
+  return (s) => `${open}${s.replaceAll(RESET, `${RESET}${open}`)}${RESET}`;
+}
+
 export const ansi = {
   reset: RESET,
-  bold: (s: string) => `\x1b[1m${s}${RESET}`,
-  dim: (s: string) => `\x1b[2m${s}${RESET}`,
-  italic: (s: string) => `\x1b[3m${s}${RESET}`,
-  underline: (s: string) => `\x1b[4m${s}${RESET}`,
-  strikethrough: (s: string) => `\x1b[9m${s}${RESET}`,
+  bold: sgr("1"),
+  dim: sgr("2"),
+  italic: sgr("3"),
+  underline: sgr("4"),
+  strikethrough: sgr("9"),
 
   // Cohesive dark-terminal palette (Tokyo Night / Pi / Claude Code aesthetic)
-  accent: (s: string) => `\x1b[38;5;75m${s}${RESET}`,
-  accentBold: (s: string) => `\x1b[1;38;5;75m${s}${RESET}`,
-  brand: (s: string) => `\x1b[38;5;209m${s}${RESET}`,
-  brandBold: (s: string) => `\x1b[1;38;5;209m${s}${RESET}`,
-  teal: (s: string) => `\x1b[38;5;80m${s}${RESET}`,
-  amber: (s: string) => `\x1b[38;5;215m${s}${RESET}`,
-  muted: (s: string) => `\x1b[38;5;244m${s}${RESET}`,
-  subtle: (s: string) => `\x1b[38;5;239m${s}${RESET}`,
-  bright: (s: string) => `\x1b[38;5;253m${s}${RESET}`,
-  green: (s: string) => `\x1b[38;2;134;239;172m${s}${RESET}`,
-  red: (s: string) => `\x1b[38;2;252;165;165m${s}${RESET}`,
-  yellow: (s: string) => `\x1b[38;5;221m${s}${RESET}`,
+  accent: sgr("38;5;75"),
+  accentBold: sgr("1;38;5;75"),
+  brand: sgr("38;5;209"),
+  brandBold: sgr("1;38;5;209"),
+  teal: sgr("38;5;80"),
+  amber: sgr("38;5;215"),
+  muted: sgr("38;5;244"),
+  subtle: sgr("38;5;239"),
+  bright: sgr("38;5;253"),
+  green: sgr("38;2;134;239;172"),
+  red: sgr("38;2;252;165;165"),
+  yellow: sgr("38;5;221"),
 
   /** Greyed-out italic styling for streaming reasoning / thinking tokens. */
-  reasoning: (s: string) => `\x1b[2;3;38;5;245m${s}${RESET}`,
+  reasoning: sgr("2;3;38;5;245"),
 
   /** Highlighted inline pill for backtick commands / code spans. */
-  inlineCode: (s: string) => `\x1b[48;5;236;38;5;215m${s}${RESET}`,
+  inlineCode: sgr("48;5;236;38;5;215"),
 
   /** Subtle surface strip for committed user prompts (like Claude Code). */
   userPromptBar: (s: string, width: number) => {
@@ -41,7 +47,7 @@ export const ansi = {
   },
 
   /** Selected row highlight in the slash-command popup. */
-  menuSelected: (s: string) => `\x1b[1;38;5;75m${s}${RESET}`,
+  menuSelected: sgr("1;38;5;75"),
 } as const;
 
 /** Shorten a styled line to `width` cells, ending in "…" when it had to be cut. */

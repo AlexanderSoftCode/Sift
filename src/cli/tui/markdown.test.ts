@@ -196,6 +196,26 @@ describe("styles that span rows", () => {
   });
 });
 
+describe("text after a nested span", () => {
+  // The outer text is in capitals, the nested span is not.
+  test.each([
+    ["code in a heading", "## BEFORE `code` AFTER", "fg:253 bold"],
+    ["code in bold", "**BEFORE `code` AFTER**", "bold"],
+    ["code in a link", "[BEFORE `code` AFTER](https://e.com)", "fg:80 underline"],
+    ["code in a table header", "| BEFORE `code` AFTER |\n|--|\n| x |", "bold"],
+    ["bold in a quote", "> BEFORE **bold** AFTER", "fg:244"],
+    ["wrapped code in a quote", "> BEFORE `code that is long enough to wrap` AFTER", "fg:244"],
+  ])("%s keeps the outer style", async (_, md, style) => {
+    const term = new TestScreen(30, 8);
+    new MainScreen(term).render(
+      renderMarkdown(md, { workspaceRoot: "/repo", cols: 30 }).split("\n"),
+    );
+    const capitals = (await term.cells()).flat().filter((c) => /[A-Z]/.test(c.char));
+    expect(capitals.map((c) => c.char).join("")).toBe("BEFOREAFTER");
+    expect([...new Set(capitals.map((c) => c.style))]).toEqual([style]);
+  });
+});
+
 describe("formatFileChange wrapping", () => {
   const change = (before: string, after: string) => ({
     path: "a.ts",
