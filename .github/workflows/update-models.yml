@@ -21,7 +21,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.4.5
+          bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bun scripts/update-models.ts
       - id: diff
@@ -39,7 +39,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           branch=automation/model-catalog
-          title="Update model effort catalog"
+          title="chore(provider): refresh the model catalog"
           gh auth setup-git
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
