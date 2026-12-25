@@ -1,19 +1,37 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readdirSync, rmSync, writeSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import * as loop from "../agent/loop";
 import { runAgent } from "../agent/loop";
 import { Output } from "../cli/output";
+import { Session } from "../cli/session";
 import { MemoryStream } from "../cli/test_streams";
 import { APIError } from "../provider/errors";
 import { calls, ScriptedProvider, text, toolCall } from "../provider/scripted";
-import { addUsage, callUsage, UNKNOWN_USAGE, ZERO_USAGE } from "../provider/types";
+import { addUsage, callUsage, type Message, UNKNOWN_USAGE, ZERO_USAGE } from "../provider/types";
 import { ReadTracker } from "../tools/read_tracker";
 import { createRegistry } from "../tools/registry";
 import { Workspace } from "../tools/workspace";
 import { runsDir } from "./paths";
 import { readLog } from "./reader";
 import { createRecorder } from "./recorder";
+import type { LogRecord } from "./schema";
+
+function history(records: LogRecord[]) {
+  const messages: Message[] = [];
+  let checkpoint = 0;
+  for (const { type, data, agentId } of records) {
+    if (agentId !== "0") continue;
+    if (type === "run_start" || type === "session_prompt") {
+      checkpoint = messages.length;
+      messages.push(...data.messages);
+    } else if (type === "message_append") messages.push(data.message);
+    else if (type === "session_clear") messages.length = 0;
+    else if (type === "session_rollback") messages.length = checkpoint;
+  }
+  return messages;
+}
 
 let dir: string;
 beforeEach(() => {
@@ -53,7 +71,12 @@ test("one wall anchor and monotonic offsets, serialized tools hash and turn usag
       {
         chunks: ["delta"],
         reasoningChunks: ["reasoning"],
-        reply: calls(toolCall("a", "unknown", {})),
+        reply: {
+          ...calls(toolCall("a", "unknown", {})),
+          origin: "test#requested",
+          reasoning_content: "reasoning",
+          responsesItems: [{ type: "reasoning", encrypted_content: "opaque" }],
+        },
         usage: callUsage({ inputTokens: 19, outputTokens: 4, cacheWriteTokens: 8 }),
       },
       {
@@ -65,16 +88,20 @@ test("one wall anchor and monotonic offsets, serialized tools hash and turn usag
   recorder.close();
   const { records, warning } = await readLog(file);
   expect(warning).toBeUndefined();
+  expect(result.messages).toEqual(history(records));
   expect(records.map((r) => r.type)).toEqual([
     "run_start",
     "agent_start",
     "turn_start",
     "message_end",
+    "message_append",
     "tool_start",
     "tool_end",
+    "message_append",
     "turn_end",
     "turn_start",
     "message_end",
+    "message_append",
     "turn_end",
     "agent_end",
   ]);
@@ -117,6 +144,16 @@ test("late credentials are removed from nested provider data, arguments and erro
     name: "read_file",
     args: call.function.arguments,
   });
+  recorder.record({
+    type: "message_append",
+    agentId,
+    message: { ...calls(call), responsesItems: [{ nested: [secret] }] },
+  });
+  recorder.record({
+    type: "message_append",
+    agentId,
+    message: { role: "tool", tool_call_id: "a", content: secret },
+  });
   const cause = new APIError("auth", secret, { status: 401, cause: new Error("private detail") });
   recorder.record({
     agentId,
@@ -135,7 +172,11 @@ test("late credentials are removed from nested provider data, arguments and erro
     message: { responsesItems: [{ nested: ["[redacted]"] }] },
   });
   expect(records[2]?.data).toMatchObject({ args: '{"path":"[redacted]"}' });
-  expect(records[3]?.data).toEqual({
+  expect(records[3]?.data).toMatchObject({
+    message: { responsesItems: [{ nested: ["[redacted]"] }] },
+  });
+  expect(records[4]?.data).toMatchObject({ message: { content: "[redacted]" } });
+  expect(records[5]?.data).toEqual({
     kind: "error",
     reason: "provider",
     usage: UNKNOWN_USAGE,
@@ -267,4 +308,215 @@ test("escaped credentials are redacted in malformed and unfinished arguments", a
     args: String.raw`{"a":"C:\Users\user","auth":"[redacted]"}`,
   });
   expect(records[2]?.data).toMatchObject({ args: String.raw`{"command":"rg [redacted] \u00` });
+});
+
+for (const finishReason of ["length", "content_filter", "cancel"] as const) {
+  for (const content of [" \n", "  partial\n"]) {
+    test(`${finishReason} with ${content.trim() ? "partial" : "blank"} text rebuilds exact history`, async () => {
+      const { recorder, messages, file } = setup();
+      const controller = new AbortController();
+      const cancelled = finishReason === "cancel";
+      const result = await runAgent({
+        messages,
+        registry: createRegistry([]),
+        ctx: { ws: new Workspace(dir), reads: new ReadTracker() },
+        signal: controller.signal,
+        emit(event) {
+          recorder.record(event);
+          if (event.type === "text_delta") controller.abort();
+        },
+        provider: new ScriptedProvider([
+          cancelled ? { chunks: [content] } : { reply: text(content), finishReason },
+        ]),
+      });
+      recorder.close();
+      const { records } = await readLog(file);
+      expect(records.map((r) => r.type)).toEqual([
+        "run_start",
+        "agent_start",
+        "turn_start",
+        ...(cancelled ? [] : ["message_end" as const]),
+        ...(content.trim() ? ["message_append" as const] : []),
+        "turn_end",
+        "agent_end",
+      ]);
+      expect(result.messages).toEqual(history(records));
+      expect(result.messages).toEqual(content.trim() ? [...messages, text(content)] : messages);
+    });
+  }
+}
+
+test("parallel tool results append in call order after both tools finish", async () => {
+  const { recorder, messages, file } = setup();
+  const gate = Promise.withResolvers<void>();
+  const result = await runAgent({
+    messages,
+    registry: {
+      definitions: [],
+      isParallel: () => true,
+      async dispatch(_, call) {
+        if (call.id === "a") await gate.promise;
+        return { content: call.id };
+      },
+    },
+    ctx: { ws: new Workspace(dir), reads: new ReadTracker() },
+    emit(event) {
+      recorder.record(event);
+      if (event.type === "tool_end" && event.callId === "b") gate.resolve();
+    },
+    provider: new ScriptedProvider([
+      { reply: calls(toolCall("a", "read", {}), toolCall("b", "read", {})) },
+      { reply: text("done") },
+    ]),
+  });
+  recorder.close();
+  const { records } = await readLog(file);
+  expect(
+    records.flatMap((r) => {
+      if (r.type === "tool_end") return [r.data.callId];
+      if (r.type === "message_append" && r.data.message.role === "tool")
+        return [r.data.message.tool_call_id];
+      if (r.type === "turn_end") return ["end"];
+      return [];
+    }),
+  ).toEqual(["b", "a", "a", "b", "end", "end"]);
+  expect(result.messages).toEqual(history(records));
+});
+
+function interactive(provider: ScriptedProvider) {
+  const recorder = createRecorder({
+    dir,
+    tools: [],
+    scrub: (s) => s,
+    warn: (message) => {
+      throw new Error(message);
+    },
+  });
+  const session = new Session({
+    workspace: new Workspace(dir),
+    registry: createRegistry([]),
+    initial: { provider: "test", model: "a" },
+    providers: { create: () => provider, activate: async () => undefined },
+    date: "2026-12-25",
+    recorder,
+  });
+  async function records() {
+    const dirs = readdirSync(dir);
+    expect(dirs).toHaveLength(1);
+    return (await readLog(path.join(dir, String(dirs[0]), "events.jsonl"))).records;
+  }
+  return { session, recorder, records };
+}
+
+test("a listener throwing at agent_end rolls back just that prompt, even at EOF", async () => {
+  const provider = new ScriptedProvider(() => ({ reply: text("answer") }));
+  const { session, recorder, records } = interactive(provider);
+  const failure = new Error("render failed");
+  try {
+    for (const prompt of ["first", "follow-up"]) {
+      const before = session.turnCount ? history(await records()) : [];
+      await expect(
+        session.submit("discard", (event) => {
+          if (event.type === "agent_end") throw failure;
+        }),
+      ).rejects.toBe(failure);
+      const log = await records();
+      expect(history(log)).toEqual(before);
+      expect(log.slice(-2).map((r) => r.type)).toEqual(["agent_end", "session_rollback"]);
+      await session.submit(prompt);
+      const request = provider.requests.at(-1)?.messages;
+      expect(request).toEqual(history(await records()).slice(0, -1));
+      expect(request?.at(-1)?.content).toContain(prompt);
+    }
+    expect(session.usage.calls).toBe(4);
+  } finally {
+    recorder.close();
+  }
+});
+
+test("session prompts log only new messages and successful selection changes", async () => {
+  const provider = new ScriptedProvider(() => ({ reply: text("answer") }));
+  const { session, recorder, records } = interactive(provider);
+  const initial = { provider: "test", model: "b" };
+  const effort = { ...initial, effort: "high" };
+  const switched = { provider: "other", model: "c" };
+  try {
+    session.clear();
+    await session.select(initial);
+    expect(readdirSync(dir)).toEqual([]);
+    await session.submit("first");
+    expect((await records())[0]?.data).toMatchObject(initial);
+    await session.select(effort);
+    await expect(
+      session.select(switched, async () => {
+        throw new Error("failed");
+      }),
+    ).rejects.toThrow("failed");
+    await session.select(switched);
+    await session.submit("second");
+    expect(history(await records())).toEqual([
+      ...(provider.requests[1]?.messages ?? []),
+      text("answer"),
+    ]);
+    session.clear();
+    expect(history(await records())).toEqual([]);
+    await session.submit("third");
+    const log = await records();
+    expect(log.filter((r) => r.type === "session_select").map((r) => r.data)).toEqual([
+      effort,
+      switched,
+    ]);
+    expect(log.filter((r) => r.type === "session_prompt").map((r) => r.data.messages)).toEqual([
+      [{ role: "user", content: "second" }],
+      [...(provider.requests[2]?.messages ?? [])],
+    ]);
+    expect(log.filter((r) => r.type === "turn_start").map((r) => r.data.turn)).toEqual([1, 1, 1]);
+    expect(history(log)).toEqual([...(provider.requests[2]?.messages ?? []), text("answer")]);
+    expect(session.usage.calls).toBe(3);
+  } finally {
+    recorder.close();
+  }
+});
+
+test("a shared listener records child turns without charging them to session usage", async () => {
+  const parent = callUsage({ inputTokens: 12 });
+  const child = callUsage({ inputTokens: 34 });
+  const { session, recorder, records } = interactive(
+    new ScriptedProvider([{ reply: text("parent"), usage: parent }]),
+  );
+  const run = loop.runAgent;
+  const spy = spyOn(loop, "runAgent").mockImplementationOnce(async (options) => {
+    await run({
+      ...options,
+      provider: new ScriptedProvider([{ reply: text("child"), usage: child }]),
+      agentId: "1",
+      parentId: "0",
+    });
+    return run(options);
+  });
+  try {
+    const result = await session.submit("run");
+    const log = await records();
+    expect(result).toMatchObject({ messages: history(log), usage: parent });
+    expect(log.filter((r) => r.agentId === "1").every((r) => r.parentId === "0")).toBe(true);
+    const totals = new Map<string, typeof parent>();
+    for (const record of log) {
+      if (record.type === "turn_end") {
+        totals.set(
+          record.agentId,
+          addUsage(totals.get(record.agentId) ?? ZERO_USAGE, record.data.usage),
+        );
+      }
+    }
+    expect(totals).toEqual(
+      new Map([
+        ["0", parent],
+        ["1", child],
+      ]),
+    );
+    expect(session.usage).toEqual(parent);
+  } finally {
+    spy.mockRestore();
+    recorder.close();
+  }
 });

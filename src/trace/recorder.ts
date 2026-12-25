@@ -17,14 +17,18 @@ interface Options {
   monotonic?: () => number;
 }
 
-type Selection = Pick<
-  Extract<LogRecord, { type: "run_start" }>["data"],
-  "provider" | "model" | "effort"
->;
+type SessionRecord = Extract<LogRecord, { type: `session_${string}` }>;
+type PickSessionData<T extends SessionRecord> = T extends SessionRecord
+  ? Pick<T, "type" | "data">
+  : never;
+type Selection = Extract<SessionRecord, { type: "session_select" }>["data"];
 
 export interface Recorder {
   readonly failed: boolean;
   start(messages: Message[], selection: Selection): void;
+  clear(): void;
+  select(selection: Selection): void;
+  rollback(): void;
   record(event: AgentEvent): void;
   close(): void;
 }
@@ -71,12 +75,22 @@ export function createRecorder(opts: Options): Recorder {
     seq = record.seq;
   }
 
+  function session(record: PickSessionData<SessionRecord>) {
+    if (failed || !seq) return;
+    try {
+      append({ v: 1, seq: seq + 1, elapsedMs: clock() - origin, agentId: "0", ...record });
+    } catch {
+      fail();
+    }
+  }
+
   return {
     get failed() {
       return failed;
     },
     start(messages, selection) {
-      if (failed || seq > 0) return;
+      if (failed) return;
+      if (seq > 0) return session({ type: "session_prompt", data: { messages } });
       try {
         const startedAt = (opts.now?.() ?? new Date()).toISOString();
         origin = clock();
@@ -104,6 +118,15 @@ export function createRecorder(opts: Options): Recorder {
       } catch {
         fail();
       }
+    },
+    clear() {
+      session({ type: "session_clear", data: {} });
+    },
+    select({ provider, model, effort }) {
+      session({ type: "session_select", data: { provider, model, effort } });
+    },
+    rollback() {
+      session({ type: "session_rollback", data: {} });
     },
     record(event) {
       if (failed || event.type === "text_delta" || event.type === "reasoning_delta") return;
@@ -144,6 +167,9 @@ export function createRecorder(opts: Options): Recorder {
             append({ ...meta, type: event.type, data: { callId, name, args } });
             break;
           }
+          case "message_append":
+            append({ ...meta, type: event.type, data: { message: event.message } });
+            break;
           case "message_end": {
             const { message, finishReason, usage, model, rawUsage } = event;
             append({

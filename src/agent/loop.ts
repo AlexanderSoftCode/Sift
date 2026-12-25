@@ -61,6 +61,10 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
   const emit = (body: AgentEventBody) => opts.emit({ ...body, ...ids });
 
   const messages: Message[] = [...opts.messages];
+  function append(message: Message) {
+    messages.push(message);
+    emit({ type: "message_append", message });
+  }
   let usage = ZERO_USAGE;
 
   const finish = (end: RunEnd): RunResult => {
@@ -118,7 +122,7 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
       done = undefined;
     }
     if (!done) {
-      if (text.trim() !== "") messages.push({ role: "assistant", content: text });
+      if (text.trim() !== "") append({ role: "assistant", content: text });
       endTurn();
       return finish({ kind: "cancelled" });
     }
@@ -138,18 +142,17 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
     const calls = message.tool_calls ?? [];
     const filtered = done.finishReason === "content_filter";
     if (calls.length === 0) {
-      endTurn();
       const empty = !message.content?.trim();
+      if (!empty) append(message);
+      endTurn();
       if (done.finishReason === "length" || filtered) {
-        if (!empty) messages.push(message);
         return finish(filtered ? FILTERED : { kind: "output_limit" });
       }
       if (empty) return finish({ kind: "error", reason: "empty_reply" });
-      messages.push(message);
       return finish({ kind: "done" });
     }
 
-    messages.push(message);
+    append(message);
 
     const batch: BatchOutcome =
       done.finishReason === "length"
@@ -160,7 +163,7 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
 
     calls.forEach((call, i) => {
       const outcome = batch.outcomes[i] as CallOutcome;
-      messages.push({ role: "tool", tool_call_id: call.id, content: outcome.content });
+      append({ role: "tool", tool_call_id: call.id, content: outcome.content });
     });
     endTurn();
 

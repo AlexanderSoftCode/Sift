@@ -39,18 +39,25 @@ const cause = z.object({
   retryAfterMs: z.number().optional(),
 });
 
+const selection = z.object({
+  provider: z.string(),
+  model: z.string(),
+  effort: z.string().optional(),
+});
+
 export const LogRecord = z.discriminatedUnion("type", [
   record(
     "run_start",
-    z.object({
+    selection.extend({
       startedAt: z.iso.datetime(),
       messages: z.array(Message),
       toolsHash: z.hash("sha256"),
-      provider: z.string(),
-      model: z.string(),
-      effort: z.string().optional(),
     }),
   ),
+  record("session_prompt", z.object({ messages: z.array(Message) })),
+  record("session_clear", z.object({})),
+  record("session_select", selection),
+  record("session_rollback", z.object({})),
   record("agent_start", z.object({})),
   record("turn_start", z.object({ turn: z.int().positive() })),
   record(
@@ -63,6 +70,7 @@ export const LogRecord = z.discriminatedUnion("type", [
       rawUsage: z.record(z.string(), z.unknown()).optional(),
     }),
   ),
+  record("message_append", z.object({ message: Message })),
   record("tool_start", z.object({ callId: z.string(), name: z.string(), args: z.string() })),
   record(
     "tool_end",

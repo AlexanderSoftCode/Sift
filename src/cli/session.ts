@@ -61,11 +61,23 @@ export class Session {
     if (this.busy) throw new Error("Session is busy");
   }
 
+  private applySelection(next: Selection, provider: Provider) {
+    const previous = this.current;
+    this.current = next;
+    this.provider = provider;
+    if (
+      previous.provider !== next.provider ||
+      previous.model !== next.model ||
+      previous.effort !== next.effort
+    ) {
+      this.opts.recorder?.select(next);
+    }
+  }
+
   async select(next: Selection, save?: () => Promise<void>) {
     this.requireIdle();
     if (!save && next.provider === this.current.provider) {
-      this.provider = this.opts.providers.create(next);
-      this.current = next;
+      this.applySelection(next, this.opts.providers.create(next));
       return;
     }
     this.switching = true;
@@ -76,8 +88,7 @@ export class Session {
         next.provider === this.current.provider
           ? undefined
           : await this.opts.providers.activate(next.provider);
-      this.current = next;
-      this.provider = provider;
+      this.applySelection(next, provider);
       return notice;
     } finally {
       this.switching = false;
@@ -88,6 +99,7 @@ export class Session {
     this.requireIdle();
     this.messages = [];
     this.reads.clear();
+    this.opts.recorder?.clear();
   }
 
   cancel() {
@@ -99,21 +111,24 @@ export class Session {
     const controller = new AbortController();
     this.controller = controller;
     try {
-      const messages = this.nextMessages(prompt);
+      const messages = this.promptMessages(prompt);
       this.opts.recorder?.start(messages, this.current);
       const result = await runAgent({
         provider: this.provider,
         registry: this.opts.registry,
         ctx: { ws: this.opts.workspace, reads: this.reads },
-        messages,
+        messages: [...this.messages, ...messages],
         signal: controller.signal,
         emit: (event) => {
           this.opts.recorder?.record(event);
-          if (event.type === "turn_end") {
+          if (event.type === "turn_end" && event.agentId === "0") {
             this.totals = addUsage(this.totals, event.usage);
           }
           emit?.(event);
         },
+      }).catch((error: unknown) => {
+        this.opts.recorder?.rollback();
+        throw error;
       });
       this.messages = result.messages;
       return result;
@@ -122,8 +137,8 @@ export class Session {
     }
   }
 
-  private nextMessages(prompt: string): Message[] {
-    if (this.messages.length) return [...this.messages, { role: "user", content: prompt }];
+  private promptMessages(prompt: string): Message[] {
+    if (this.messages.length) return [{ role: "user", content: prompt }];
     const content = buildContextMessage(
       this.contextFile,
       {
