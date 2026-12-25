@@ -63,6 +63,7 @@ export const LogRecord = z.discriminatedUnion("type", [
       rawUsage: z.record(z.string(), z.unknown()).optional(),
     }),
   ),
+  record("message_append", z.object({ message: Message })),
   record("tool_start", z.object({ callId: z.string(), name: z.string(), args: z.string() })),
   record(
     "tool_end",

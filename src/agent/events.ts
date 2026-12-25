@@ -26,6 +26,7 @@ export type AgentEventBody =
   | { readonly type: "turn_end"; readonly turn: number; readonly usage: Usage }
   | { readonly type: "reasoning_delta"; readonly text: string }
   | { readonly type: "text_delta"; readonly text: string }
+  | { readonly type: "message_append"; readonly message: Message }
   | ({ readonly type: "message_end" } & Completion)
   | {
       readonly type: "tool_start";

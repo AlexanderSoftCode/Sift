@@ -144,6 +144,9 @@ export function createRecorder(opts: Options): Recorder {
             append({ ...meta, type: event.type, data: { callId, name, args } });
             break;
           }
+          case "message_append":
+            append({ ...meta, type: event.type, data: { message: event.message } });
+            break;
           case "message_end": {
             const { message, finishReason, usage, model, rawUsage } = event;
             append({

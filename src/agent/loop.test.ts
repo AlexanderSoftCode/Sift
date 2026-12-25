@@ -306,14 +306,17 @@ describe("runAgent: acceptance", () => {
       ...[1, 2, 3, 4].flatMap(() => [
         "turn_start",
         "message_end",
+        "message_append",
         "tool_start",
         "tool_end",
+        "message_append",
         "turn_end",
       ]),
       "turn_start",
       "text_delta",
       "text_delta",
       "message_end",
+      "message_append",
       "turn_end",
       "agent_end",
     ]);
@@ -330,6 +333,7 @@ describe("runAgent: termination", () => {
       "agent_start",
       "turn_start",
       "message_end",
+      "message_append",
       "turn_end",
       "agent_end",
     ]);
@@ -848,6 +852,7 @@ describe("runAgent: cancel", () => {
       "turn_start",
       "text_delta",
       "text_delta",
+      "message_append",
       "turn_end",
       "agent_end",
     ]);
@@ -1027,6 +1032,7 @@ describe("runAgent: cancel", () => {
       "agent_start",
       "turn_start",
       "text_delta",
+      "message_append",
       "turn_end",
       "agent_end",
     ]);
@@ -1059,6 +1065,7 @@ describe("runAgent: cancel", () => {
       "agent_start",
       "turn_start",
       "text_delta",
+      "message_append",
       "turn_end",
       "agent_end",
     ]);

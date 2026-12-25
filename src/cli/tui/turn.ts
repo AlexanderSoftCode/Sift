@@ -32,6 +32,7 @@ export function createTurnView(
         case "agent_start":
         case "agent_end":
         case "turn_start":
+        case "message_append":
         case "turn_end":
         case "message_end":
           return;

@@ -14,6 +14,15 @@ import { Workspace } from "../tools/workspace";
 import { runsDir } from "./paths";
 import { readLog } from "./reader";
 import { createRecorder } from "./recorder";
+import type { LogRecord } from "./schema";
+
+function history(records: LogRecord[]) {
+  return records.flatMap((record) => {
+    if (record.type === "run_start") return record.data.messages;
+    if (record.type === "message_append") return [record.data.message];
+    return [];
+  });
+}
 
 let dir: string;
 beforeEach(() => {
@@ -53,7 +62,12 @@ test("one wall anchor and monotonic offsets, serialized tools hash and turn usag
       {
         chunks: ["delta"],
         reasoningChunks: ["reasoning"],
-        reply: calls(toolCall("a", "unknown", {})),
+        reply: {
+          ...calls(toolCall("a", "unknown", {})),
+          origin: "test#requested",
+          reasoning_content: "reasoning",
+          responsesItems: [{ type: "reasoning", encrypted_content: "opaque" }],
+        },
         usage: callUsage({ inputTokens: 19, outputTokens: 4, cacheWriteTokens: 8 }),
       },
       {
@@ -65,16 +79,20 @@ test("one wall anchor and monotonic offsets, serialized tools hash and turn usag
   recorder.close();
   const { records, warning } = await readLog(file);
   expect(warning).toBeUndefined();
+  expect(result.messages).toEqual(history(records));
   expect(records.map((r) => r.type)).toEqual([
     "run_start",
     "agent_start",
     "turn_start",
     "message_end",
+    "message_append",
     "tool_start",
     "tool_end",
+    "message_append",
     "turn_end",
     "turn_start",
     "message_end",
+    "message_append",
     "turn_end",
     "agent_end",
   ]);
@@ -117,6 +135,16 @@ test("late credentials are removed from nested provider data, arguments and erro
     name: "read_file",
     args: call.function.arguments,
   });
+  recorder.record({
+    type: "message_append",
+    agentId,
+    message: { ...calls(call), responsesItems: [{ nested: [secret] }] },
+  });
+  recorder.record({
+    type: "message_append",
+    agentId,
+    message: { role: "tool", tool_call_id: "a", content: secret },
+  });
   const cause = new APIError("auth", secret, { status: 401, cause: new Error("private detail") });
   recorder.record({
     agentId,
@@ -135,7 +163,11 @@ test("late credentials are removed from nested provider data, arguments and erro
     message: { responsesItems: [{ nested: ["[redacted]"] }] },
   });
   expect(records[2]?.data).toMatchObject({ args: '{"path":"[redacted]"}' });
-  expect(records[3]?.data).toEqual({
+  expect(records[3]?.data).toMatchObject({
+    message: { responsesItems: [{ nested: ["[redacted]"] }] },
+  });
+  expect(records[4]?.data).toMatchObject({ message: { content: "[redacted]" } });
+  expect(records[5]?.data).toEqual({
     kind: "error",
     reason: "provider",
     usage: UNKNOWN_USAGE,
@@ -267,4 +299,77 @@ test("escaped credentials are redacted in malformed and unfinished arguments", a
     args: String.raw`{"a":"C:\Users\user","auth":"[redacted]"}`,
   });
   expect(records[2]?.data).toMatchObject({ args: String.raw`{"command":"rg [redacted] \u00` });
+});
+
+for (const finishReason of ["length", "content_filter", "cancel"] as const) {
+  for (const content of [" \n", "  partial\n"]) {
+    test(`${finishReason} with ${content.trim() ? "partial" : "blank"} text rebuilds exact history`, async () => {
+      const { recorder, messages, file } = setup();
+      const controller = new AbortController();
+      const cancelled = finishReason === "cancel";
+      const result = await runAgent({
+        messages,
+        registry: createRegistry([]),
+        ctx: { ws: new Workspace(dir), reads: new ReadTracker() },
+        signal: controller.signal,
+        emit(event) {
+          recorder.record(event);
+          if (event.type === "text_delta") controller.abort();
+        },
+        provider: new ScriptedProvider([
+          cancelled ? { chunks: [content] } : { reply: text(content), finishReason },
+        ]),
+      });
+      recorder.close();
+      const { records } = await readLog(file);
+      expect(records.map((r) => r.type)).toEqual([
+        "run_start",
+        "agent_start",
+        "turn_start",
+        ...(cancelled ? [] : ["message_end" as const]),
+        ...(content.trim() ? ["message_append" as const] : []),
+        "turn_end",
+        "agent_end",
+      ]);
+      expect(result.messages).toEqual(history(records));
+      expect(result.messages).toEqual(content.trim() ? [...messages, text(content)] : messages);
+    });
+  }
+}
+
+test("parallel tool results append in call order after both tools finish", async () => {
+  const { recorder, messages, file } = setup();
+  const gate = Promise.withResolvers<void>();
+  const result = await runAgent({
+    messages,
+    registry: {
+      definitions: [],
+      isParallel: () => true,
+      async dispatch(_, call) {
+        if (call.id === "a") await gate.promise;
+        return { content: call.id };
+      },
+    },
+    ctx: { ws: new Workspace(dir), reads: new ReadTracker() },
+    emit(event) {
+      recorder.record(event);
+      if (event.type === "tool_end" && event.callId === "b") gate.resolve();
+    },
+    provider: new ScriptedProvider([
+      { reply: calls(toolCall("a", "read", {}), toolCall("b", "read", {})) },
+      { reply: text("done") },
+    ]),
+  });
+  recorder.close();
+  const { records } = await readLog(file);
+  expect(
+    records.flatMap((r) => {
+      if (r.type === "tool_end") return [r.data.callId];
+      if (r.type === "message_append" && r.data.message.role === "tool")
+        return [r.data.message.tool_call_id];
+      if (r.type === "turn_end") return ["end"];
+      return [];
+    }),
+  ).toEqual(["b", "a", "a", "b", "end", "end"]);
+  expect(result.messages).toEqual(history(records));
 });
