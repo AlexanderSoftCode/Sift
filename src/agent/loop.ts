@@ -5,6 +5,7 @@ import type {
   Provider,
   ProviderEvent,
   ToolCall,
+  Usage,
 } from "../provider/types";
 import { addUsage, UNKNOWN_USAGE, ZERO_USAGE } from "../provider/types";
 import type { FileChange, ToolContext, ToolRegistry } from "../tools/registry";
@@ -81,6 +82,13 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
 
     emit({ type: "turn_start", turn });
     let turnUsage = ZERO_USAGE;
+    function countReport(report: Usage) {
+      if (report.unknownCalls) return;
+      // Reports share the one logical call started by this turn.
+      turnUsage = turnUsage.unknownCalls
+        ? { ...report, calls: 1 }
+        : addUsage(turnUsage, { ...report, calls: 0 });
+    }
     const endTurn = () => {
       usage = addUsage(usage, turnUsage);
       emit({ type: "turn_end", turn, usage: turnUsage });
@@ -93,19 +101,33 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
       if (!signal.aborted) {
         turnUsage = UNKNOWN_USAGE;
         const req = { messages: [...messages], tools: registry.definitions };
-        for await (const event of provider.stream(req, signal)) {
-          if (signal.aborted) break;
-          if (done) throw new Error(`model stream yielded ${event.type} after its final message`);
-          if (event.type === "text_delta" || event.type === "reasoning_delta") {
-            if (event.type === "text_delta") text += event.text;
-            try {
-              emit({ type: event.type, text: event.text });
-            } catch (error) {
-              emitFailure = { error };
-              throw error;
-            }
+        let discardedUsage: Usage | undefined;
+        for await (let event of provider.stream(req, signal)) {
+          if (event.type === "attempt_end") {
+            if (event.usage) countReport(event.usage);
+            else if (discardedUsage) event = { ...event, usage: discardedUsage };
           } else {
-            done = event;
+            // Drain buffered output so the cancelled request can still report its attempt.
+            if (signal.aborted) {
+              // A completed request can race cancellation. Its reply won't get a message_end.
+              if (event.type === "done" && !event.usage.unknownCalls) {
+                countReport(event.usage);
+                discardedUsage = { ...event.usage, calls: 0 };
+              }
+              continue;
+            }
+            if (done) throw new Error(`model stream yielded ${event.type} after its final message`);
+            if (event.type === "done") {
+              done = event;
+              continue;
+            }
+            if (event.type === "text_delta") text += event.text;
+          }
+          try {
+            emit(event);
+          } catch (error) {
+            emitFailure = { error };
+            throw error;
           }
         }
       }
@@ -127,7 +149,7 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
       return finish({ kind: "cancelled" });
     }
 
-    turnUsage = done.usage;
+    countReport(done.usage);
 
     const message = withoutEmptyCalls(done.message);
     emit({

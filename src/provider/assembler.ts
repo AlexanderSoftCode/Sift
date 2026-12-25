@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { APIError } from "./errors";
+import { errorFromStreamEvent } from "./retry";
 import {
   type AssistantMessage,
   type Completion,
@@ -75,30 +76,24 @@ export class StreamAssembler {
   private rawUsage?: Completion["rawUsage"];
   private counts: Partial<TokenCounts> = {};
 
+  get usage() {
+    return callUsage(this.counts);
+  }
+
+  get hasOutput() {
+    return !!(this.content || this.reasoning || this.calls.length);
+  }
+
   push(raw: unknown): string | undefined {
     return this.pushDelta(raw).text;
   }
 
   pushDelta(raw: unknown): PushDelta {
+    const error = typeof raw === "object" && raw !== null && "error" in raw && raw.error;
     const parsed = Chunk.safeParse(raw);
+    if (error && !parsed.success) throw errorFromStreamEvent(error);
     if (!parsed.success) throw invalidStream("a chunk did not have the expected shape");
     const chunk = parsed.data;
-
-    let visible = "";
-    let thought = "";
-    for (const choice of chunk.choices ?? []) {
-      const delta = choice.delta;
-      if (delta?.content) {
-        this.content += delta.content;
-        visible += delta.content;
-      }
-      if (delta?.reasoning_content) {
-        this.reasoning += delta.reasoning_content;
-        thought += delta.reasoning_content;
-      }
-      for (const tc of delta?.tool_calls ?? []) this.pushToolCall(tc);
-      if (choice.finish_reason) this.finishReason = toFinishReason(choice.finish_reason);
-    }
 
     if (chunk.model) this.model = chunk.model;
     const u = chunk.usage;
@@ -114,6 +109,23 @@ export class StreamAssembler {
         cacheWriteTokens:
           u.prompt_tokens_details?.cache_write_tokens ?? this.counts.cacheWriteTokens,
       };
+    }
+
+    if (error) throw errorFromStreamEvent(error);
+    let visible = "";
+    let thought = "";
+    for (const choice of chunk.choices ?? []) {
+      const delta = choice.delta;
+      if (delta?.content) {
+        this.content += delta.content;
+        visible += delta.content;
+      }
+      if (delta?.reasoning_content) {
+        this.reasoning += delta.reasoning_content;
+        thought += delta.reasoning_content;
+      }
+      for (const tc of delta?.tool_calls ?? []) this.pushToolCall(tc);
+      if (choice.finish_reason) this.finishReason = toFinishReason(choice.finish_reason);
     }
 
     return {
@@ -150,7 +162,7 @@ export class StreamAssembler {
     return {
       message,
       finishReason: this.finishReason,
-      usage: callUsage(this.counts),
+      usage: this.usage,
       model: this.model,
       rawUsage: this.rawUsage,
     };

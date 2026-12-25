@@ -115,6 +115,7 @@ export class Renderer {
       case "agent_start":
       case "agent_end":
       case "turn_start":
+      case "attempt_end":
       case "message_append":
       case "turn_end":
       case "text_delta":

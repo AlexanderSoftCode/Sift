@@ -188,6 +188,12 @@ function createResponsesParser(): SSEParser {
   }
 
   return {
+    get usage() {
+      return callUsage(counts);
+    },
+    get hasOutput() {
+      return !!(text || reasoningText || pendingCalls.size || toolCalls.size);
+    },
     push(data) {
       const raw = parseJSON(data);
       const envelope = EventEnvelope.safeParse(raw);
@@ -303,6 +309,8 @@ function createResponsesParser(): SSEParser {
         }
         case "response.failed": {
           const event = parseEvent(type, FailedEvent, raw);
+          const failed = ResponseEvent.safeParse(raw);
+          if (failed.success) recordResponse(failed.data.response);
           throw errorFromStreamEvent(event.response?.error);
         }
         case "error":

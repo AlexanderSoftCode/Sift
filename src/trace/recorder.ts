@@ -140,6 +140,21 @@ export function createRecorder(opts: Options): Recorder {
           parentId,
         };
         switch (event.type) {
+          case "attempt_end": {
+            const { attempt, durationMs, firstOutputMs, error, usage } = event;
+            append({
+              ...meta,
+              type: event.type,
+              data: {
+                attempt,
+                durationMs,
+                firstOutputMs,
+                error: error && describeError(error),
+                usage,
+              },
+            });
+            break;
+          }
           case "agent_end": {
             const { kind, usage } = event.result;
             const reason = kind === "error" ? event.result.reason : undefined;

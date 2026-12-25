@@ -228,7 +228,7 @@ function reasoning(events: readonly ProviderEvent[]): string[] {
 }
 
 function final(events: readonly ProviderEvent[]) {
-  const last = events.at(-1);
+  const last = events.at(-2);
   if (last?.type !== "done") throw new Error("no done event");
   return last;
 }
@@ -509,7 +509,9 @@ describe("fixture replay", () => {
     const raw = await fixture("responses-failed-usage-limit");
     const { provider, calls } = setup(times(4, sse([raw])));
     const { events, error } = await run(provider);
-    expect(events).toEqual([]);
+    expect(events).toMatchObject([
+      { type: "attempt_end", attempt: 1, error: { kind: "rate_limit" } },
+    ]);
     expect([error?.kind, error?.code, error?.retryable, error?.message]).toEqual([
       "rate_limit",
       "subscription_sharing_usage_limit_exceeded",
@@ -1050,4 +1052,32 @@ test("switching models rebuilds portable history and switching back restores enc
   expect(b.calls[0]?.body.input).toEqual(portable);
   await run(a.provider, { messages: [message, { ...message, origin: undefined }], tools: [] });
   expect(a.calls[0]?.body.input).toEqual([RS_DONE, FC1, ...portable]);
+});
+
+test("a failed tool stream reports first output and merged usage before retry", async () => {
+  let time = 0;
+  const { provider } = setup(
+    [
+      sse([
+        ev({ type: "response.created", response: { usage: { input_tokens: 9 } } }),
+        callAdded(0, "fc", "c", "read"),
+        ev({
+          type: "response.failed",
+          response: { error: { code: "server_error" }, usage: { output_tokens: 2 } },
+        }),
+      ]),
+      sse([completed()]),
+    ],
+    { monotonic: () => (time += 3) },
+  );
+  const { events } = await run(provider);
+  expect(events[0]).toMatchObject({
+    type: "attempt_end",
+    attempt: 1,
+    firstOutputMs: 3,
+    durationMs: 6,
+    error: { kind: "server" },
+    usage: { ...callUsage({ inputTokens: 9, outputTokens: 2 }), calls: 0 },
+  });
+  expect(events.at(-1)).toEqual({ type: "attempt_end", attempt: 2, durationMs: 3 });
 });

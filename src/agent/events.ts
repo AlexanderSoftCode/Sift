@@ -1,4 +1,4 @@
-import type { Completion, Message, Usage } from "../provider/types";
+import type { Completion, Message, ProviderEvent, Usage } from "../provider/types";
 import type { DispatchError, FileChange } from "../tools/registry";
 
 export type RunEnd =
@@ -20,6 +20,7 @@ export type RunResult = RunEnd & {
 export type ToolEndError = DispatchError | "truncated" | "not_run" | "interrupted" | "internal";
 
 export type AgentEventBody =
+  | Extract<ProviderEvent, { type: "attempt_end" }>
   | { readonly type: "agent_start" }
   | { readonly type: "agent_end"; readonly result: RunResult }
   | { readonly type: "turn_start"; readonly turn: number }

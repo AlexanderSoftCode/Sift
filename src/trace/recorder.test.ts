@@ -8,8 +8,16 @@ import { Output } from "../cli/output";
 import { Session } from "../cli/session";
 import { MemoryStream } from "../cli/test_streams";
 import { APIError } from "../provider/errors";
+import { OpenAICompatProvider } from "../provider/openai";
 import { calls, ScriptedProvider, text, toolCall } from "../provider/scripted";
-import { addUsage, callUsage, type Message, UNKNOWN_USAGE, ZERO_USAGE } from "../provider/types";
+import {
+  addUsage,
+  callUsage,
+  type Message,
+  type Provider,
+  UNKNOWN_USAGE,
+  ZERO_USAGE,
+} from "../provider/types";
 import { ReadTracker } from "../tools/read_tracker";
 import { createRegistry } from "../tools/registry";
 import { Workspace } from "../tools/workspace";
@@ -383,11 +391,12 @@ test("parallel tool results append in call order after both tools finish", async
   expect(result.messages).toEqual(history(records));
 });
 
-function interactive(provider: ScriptedProvider) {
+function interactive(provider: Provider, monotonic?: () => number) {
   const recorder = createRecorder({
     dir,
     tools: [],
     scrub: (s) => s,
+    monotonic,
     warn: (message) => {
       throw new Error(message);
     },
@@ -517,6 +526,73 @@ test("a shared listener records child turns without charging them to session usa
     expect(session.usage).toEqual(parent);
   } finally {
     spy.mockRestore();
+    recorder.close();
+  }
+});
+
+test("request gaps and usage span a refresh, a dropped stream and a follow-up prompt", async () => {
+  let time = 0;
+  let requests = 0;
+  const provider = new OpenAICompatProvider({
+    baseUrl: "https://api.test",
+    model: "a",
+    monotonic: () => time + 1000,
+    getApiKey: ({ force }) => {
+      time += force ? 8 : 2;
+      return "fake";
+    },
+    sleep: async () => {
+      time += 50;
+    },
+    fetch: async () => {
+      time += 5;
+      if (++requests === 1) return new Response("", { status: 401 });
+      const chunk =
+        requests === 2
+          ? { choices: [{ delta: { reasoning_content: "thinking" } }], usage: { prompt_tokens: 7 } }
+          : {
+              choices: [{ delta: { content: "ok" }, finish_reason: "stop" }],
+              usage: { prompt_tokens: 3, completion_tokens: 1 },
+            };
+      return new Response(`data: ${JSON.stringify(chunk)}\n\n`);
+    },
+  });
+  const { session, recorder, records } = interactive(provider, () => time);
+  try {
+    await session.submit("first");
+    expect(session.usage).toEqual({
+      ...callUsage({ inputTokens: 10, outputTokens: 1 }),
+      reported: { ...callUsage({ inputTokens: 10 }).reported, outputTokens: "partial" },
+    });
+    time += 30;
+    await session.submit("second");
+    const log = await records();
+    const attempts = log.filter((r) => r.type === "attempt_end");
+    expect(
+      attempts.map(({ elapsedMs, data }) => [
+        data.attempt,
+        elapsedMs - data.durationMs,
+        elapsedMs,
+        data.firstOutputMs,
+      ]),
+    ).toEqual([
+      [1, 2, 7, undefined],
+      [2, 15, 20, 5],
+      [3, 70, 75, 5],
+      [1, 107, 112, 5],
+    ]);
+    expect(attempts[0]?.data.error).toMatchObject({ kind: "auth", status: 401 });
+    expect(attempts[1]?.data.usage).toEqual({ ...callUsage({ inputTokens: 7 }), calls: 0 });
+    expect(attempts[2]?.data.usage).toBeUndefined();
+    expect(
+      log.filter((r) => r.type === "message_end").map((r) => r.data.usage.inputTokens),
+    ).toEqual([3, 3]);
+    for (const type of ["turn_end", "agent_end"] as const) {
+      const totals = log.flatMap((r) => (r.type === type ? [r.data.usage] : []));
+      expect(totals.map((u) => u.inputTokens)).toEqual([10, 3]);
+      expect(totals.reduce(addUsage, ZERO_USAGE)).toEqual(session.usage);
+    }
+  } finally {
     recorder.close();
   }
 });
