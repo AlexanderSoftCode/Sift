@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { APIError } from "./errors";
 
 export const ToolCall = z.object({
   id: z.string(),
@@ -55,7 +56,7 @@ export interface TokenCounts {
 export interface Usage extends TokenCounts {
   readonly calls: number;
   readonly unknownCalls: number;
-  /** True when every call reported the field, false when none did. */
+  /** True when every contributing report included the field, false when none did. */
   readonly reported: Readonly<Record<keyof TokenCounts, boolean | "partial">>;
 }
 
@@ -81,8 +82,8 @@ export const UNKNOWN_USAGE = callUsage({});
 export const ZERO_USAGE: Usage = { ...UNKNOWN_USAGE, calls: 0, unknownCalls: 0 };
 
 export function addUsage(a: Usage, b: Usage): Usage {
-  if (!a.calls) return b;
-  if (!b.calls) return a;
+  if (!a.calls && !Object.values(a.reported).some(Boolean)) return b;
+  if (!b.calls && !Object.values(b.reported).some(Boolean)) return a;
   const coverage = (key: keyof TokenCounts) =>
     a.reported[key] === b.reported[key] ? a.reported[key] : "partial";
   return {
@@ -115,6 +116,14 @@ export interface ModelRequest {
 }
 
 export type ProviderEvent =
+  | {
+      readonly type: "attempt_end";
+      readonly attempt: number;
+      readonly durationMs: number;
+      readonly firstOutputMs?: number;
+      readonly error?: APIError;
+      readonly usage?: Usage;
+    }
   | { readonly type: "text_delta"; readonly text: string }
   | { readonly type: "reasoning_delta"; readonly text: string }
   | ({ readonly type: "done" } & Completion);

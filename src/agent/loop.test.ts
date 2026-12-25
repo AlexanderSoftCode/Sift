@@ -1006,6 +1006,7 @@ describe("runAgent: cancel", () => {
         { type: "text_delta", text: "Hel" },
         { type: "text_delta", text: "lo" },
         { type: "done", message: text("Hello"), finishReason: "stop", usage: usage(10, 2) },
+        { type: "attempt_end", attempt: 1, durationMs: 9 },
       ],
       () => {
         closed = true;
@@ -1026,12 +1027,17 @@ describe("runAgent: cancel", () => {
 
     expect(closed).toBe(true);
     expect(result.kind).toBe("cancelled");
-    expect(result.usage).toEqual(UNKNOWN_USAGE);
+    expect(result.usage).toEqual(usage(10, 2));
+    expect(events.find((e) => e.type === "attempt_end")?.usage).toEqual({
+      ...usage(10, 2),
+      calls: 0,
+    });
     expect(result.messages).toEqual([SYSTEM, USER, text("Hel")]);
     expect(types(events)).toEqual([
       "agent_start",
       "turn_start",
       "text_delta",
+      "attempt_end",
       "message_append",
       "turn_end",
       "agent_end",

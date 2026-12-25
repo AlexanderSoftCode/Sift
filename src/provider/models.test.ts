@@ -138,6 +138,10 @@ test("unset effort preserves exact wire bodies and explicit effort leaves the in
         },
         signal,
       );
+      expect((await stream.next()).value).toMatchObject({
+        type: "attempt_end",
+        error: { status: 400 },
+      });
       await expect(stream.next()).rejects.toMatchObject({ status: 400 });
     }
   }
@@ -233,6 +237,10 @@ test("changing effort preserves serialized tools and the full reasoning replay p
         },
         signal,
       );
+      expect((await stream.next()).value).toMatchObject({
+        type: "attempt_end",
+        error: { status: 400 },
+      });
       await expect(stream.next()).rejects.toMatchObject({ status: 400 });
     }
     expect(bodies[0]).toContain(chat ? "private reasoning" : "sealed");

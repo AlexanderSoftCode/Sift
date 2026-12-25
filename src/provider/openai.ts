@@ -1,14 +1,8 @@
 import { StreamAssembler } from "./assembler";
 import { APIError } from "./errors";
-import {
-  backoffDelay,
-  errorFromResponse,
-  errorFromStreamEvent,
-  MAX_RETRIES,
-  MAX_SERVER_DELAY_MS,
-} from "./retry";
+import { backoffDelay, errorFromResponse, MAX_RETRIES, MAX_SERVER_DELAY_MS } from "./retry";
 import { readSSE } from "./sse";
-import type { ModelRequest, Provider, ProviderEvent } from "./types";
+import type { ModelRequest, Provider, ProviderEvent, Usage } from "./types";
 
 export const DEFAULT_HEADERS_TIMEOUT_MS = 300_000;
 export const DEFAULT_IDLE_TIMEOUT_MS = 900_000;
@@ -24,6 +18,7 @@ export interface TransportOptions {
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   readonly random?: () => number;
   readonly now?: () => number;
+  readonly monotonic?: () => number;
   readonly headersTimeoutMs?: number;
   readonly idleTimeoutMs?: number;
 }
@@ -40,6 +35,8 @@ export function replayOrigin(opts: OpenAICompatOptions, url: string): string {
 }
 
 export interface SSEParser {
+  readonly usage: Usage;
+  readonly hasOutput: boolean;
   push(data: string): ProviderEvent[] | "stop";
   finish(): Extract<ProviderEvent, { type: "done" }>;
 }
@@ -76,6 +73,7 @@ export function resolveTransport(opts: TransportOptions): Required<TransportOpti
     sleep: opts.sleep ?? abortableSleep,
     random: opts.random ?? Math.random,
     now: opts.now ?? Date.now,
+    monotonic: opts.monotonic ?? (() => performance.now()),
     headersTimeoutMs: opts.headersTimeoutMs ?? DEFAULT_HEADERS_TIMEOUT_MS,
     idleTimeoutMs: opts.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS,
   };
@@ -88,11 +86,11 @@ export async function* streamSSE(
 ): AsyncGenerator<ProviderEvent> {
   let apiKey = await getApiKey(transport, signal, false);
   let refreshed = false;
-  for (let retry = 0; ;) {
+  for (let retry = 0, attemptNumber = 1; ; attemptNumber++) {
     let yielded = false;
     try {
-      for await (const event of attempt(transport, format, apiKey, signal)) {
-        if (event.type !== "reasoning_delta") yielded = true;
+      for await (const event of attempt(transport, format, apiKey, signal, attemptNumber)) {
+        if (event.type === "text_delta" || event.type === "done") yielded = true;
         yield event;
       }
       return;
@@ -165,6 +163,12 @@ export class OpenAICompatProvider implements Provider {
 function createChatCompletionsParser(): SSEParser {
   const assembler = new StreamAssembler();
   return {
+    get usage() {
+      return assembler.usage;
+    },
+    get hasOutput() {
+      return assembler.hasOutput;
+    },
     push(data: string): ProviderEvent[] | "stop" {
       if (data === "[DONE]") return "stop";
       const delta = assembler.pushDelta(parseChunk(data));
@@ -209,8 +213,11 @@ async function* attempt(
   format: StreamFormat,
   apiKey: string,
   signal: AbortSignal,
+  attemptNumber: number,
 ): AsyncGenerator<ProviderEvent> {
   if (signal.aborted) throw cancelled(signal);
+  const parser = format.createParser();
+  let firstOutputMs: number | undefined;
   const ctrl = new AbortController();
   const onAbort = () => ctrl.abort(signal.reason);
   signal.addEventListener("abort", onAbort, { once: true });
@@ -226,7 +233,8 @@ async function* attempt(
       `the model stream was idle for ${seconds(transport.idleTimeoutMs)}`,
     );
 
-  const parser = format.createParser();
+  let outcome: ReturnType<SSEParser["finish"]> | APIError;
+  const start = transport.monotonic();
   try {
     arm(
       transport.headersTimeoutMs,
@@ -259,6 +267,8 @@ async function* attempt(
     for await (const data of readSSE(res.body, armIdle)) {
       if (signal.aborted) throw cancelled(signal);
       const events = parser.push(data);
+      if (firstOutputMs === undefined && parser.hasOutput)
+        firstOutputMs = transport.monotonic() - start;
       if (events === "stop") break;
       for (const event of events) {
         clearTimeout(timer);
@@ -267,14 +277,32 @@ async function* attempt(
         armIdle();
       }
     }
+    if (signal.aborted) throw cancelled(signal);
+    outcome = parser.finish();
+  } catch (caught) {
+    outcome = toAPIError(caught, signal);
   } finally {
     clearTimeout(timer);
     signal.removeEventListener("abort", onAbort);
   }
 
-  if (signal.aborted) throw cancelled(signal);
-  const done = parser.finish();
-  yield { ...done, message: { ...done.message, origin: format.origin } };
+  const timing = {
+    type: "attempt_end" as const,
+    attempt: attemptNumber,
+    durationMs: transport.monotonic() - start,
+    ...(firstOutputMs === undefined ? {} : { firstOutputMs }),
+  };
+  if (outcome instanceof APIError) {
+    const usage = parser.usage;
+    yield {
+      ...timing,
+      error: outcome,
+      ...(usage.unknownCalls ? {} : { usage: { ...usage, calls: 0 } }),
+    };
+    throw outcome;
+  }
+  yield { ...outcome, message: { ...outcome.message, origin: format.origin } };
+  yield timing;
 }
 
 function cancelled(signal: AbortSignal): APIError {
@@ -298,9 +326,6 @@ function parseChunk(data: string): unknown {
       code: "invalid_stream",
       cause: err,
     });
-  }
-  if (typeof json === "object" && json !== null && "error" in json && json.error) {
-    throw errorFromStreamEvent(json.error);
   }
   return json;
 }

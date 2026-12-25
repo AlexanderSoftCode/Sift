@@ -59,6 +59,16 @@ export const LogRecord = z.discriminatedUnion("type", [
   record("session_select", selection),
   record("session_rollback", z.object({})),
   record("agent_start", z.object({})),
+  record(
+    "attempt_end",
+    z.object({
+      attempt: z.int().positive(),
+      durationMs: count,
+      firstOutputMs: count.optional(),
+      error: cause.optional(),
+      usage: usage.optional(),
+    }),
+  ),
   record("turn_start", z.object({ turn: z.int().positive() })),
   record(
     "message_end",

@@ -188,7 +188,7 @@ function texts(events: readonly ProviderEvent[]): string[] {
 }
 
 function final(events: readonly ProviderEvent[]) {
-  const last = events.at(-1);
+  const last = events.at(-2);
   if (last?.type !== "done") throw new Error("no done event");
   return last;
 }
@@ -326,7 +326,12 @@ describe("fixture replay", () => {
   test("DeepSeek reasoning with a reused tool-call index", async () => {
     const { provider } = setup([sse(pieces(await fixture("deepseek-reasoning-tool-call"), 29))]);
     const { events } = await run(provider);
-    expect(events.map((e) => e.type)).toEqual(["reasoning_delta", "reasoning_delta", "done"]);
+    expect(events.map((e) => e.type)).toEqual([
+      "reasoning_delta",
+      "reasoning_delta",
+      "done",
+      "attempt_end",
+    ]);
     const reasoning = events
       .filter((e) => e.type === "reasoning_delta")
       .map((e) => e.text)
@@ -387,7 +392,7 @@ describe("fixture replay", () => {
     const raw = await fixture("in-stream-error");
     const { provider, calls } = setup([sse([raw]), sse([raw]), sse([raw]), sse([raw])]);
     const { events, error } = await run(provider);
-    expect(events).toEqual([]);
+    expect(events.map((e) => e.type === "attempt_end" && e.attempt)).toEqual([1, 2, 3, 4]);
     expect([error?.kind, error?.status, error?.message]).toEqual([
       "server",
       502,
@@ -915,7 +920,7 @@ describe("cancel", () => {
       },
     });
     const { events, error: err } = await run(provider, REQ, ctrl.signal);
-    expect(events).toEqual([]);
+    expect(events).toMatchObject([{ type: "attempt_end", attempt: 1, error: { status: 401 } }]);
     expect(err?.kind).toBe("cancelled");
     expect(err?.cause).toBe(reason);
     expect(calls).toHaveLength(1);
@@ -1004,7 +1009,8 @@ describe("cancel", () => {
     const { provider, calls } = setup([error(500), sse([STOP, DONE])], { sleep: abortableSleep });
     setTimeout(() => ctrl.abort(new Error("user")), 20);
     const started = Date.now();
-    const { error: err } = await run(provider, REQ, ctrl.signal);
+    const { events, error: err } = await run(provider, REQ, ctrl.signal);
+    expect(events).toMatchObject([{ type: "attempt_end", attempt: 1, error: { status: 500 } }]);
     expect(err?.kind).toBe("cancelled");
     expect(Date.now() - started).toBeLessThan(400);
     expect(calls).toHaveLength(1);
@@ -1202,4 +1208,74 @@ describe("DeepSeek reasoning fallback", () => {
       result,
     ]);
   });
+});
+
+test("tool fragments start output timing without blocking a retry, including usage on the error chunk", async () => {
+  let time = 0;
+  const { provider } = setup(
+    [
+      sse([
+        OPENING,
+        data({ choices: [{ delta: { tool_calls: [{ index: 0, id: "c" }] } }] }),
+        data({ error: { status: 502, message: "lost" }, usage: { prompt_tokens: 0 } }),
+      ]),
+      sse([STOP, DONE]),
+    ],
+    { monotonic: () => (time += 4) },
+  );
+  const { events } = await run(provider);
+  expect(events[0]).toMatchObject({
+    type: "attempt_end",
+    attempt: 1,
+    firstOutputMs: 4,
+    durationMs: 8,
+    error: { status: 502 },
+    usage: { ...callUsage({ inputTokens: 0 }), calls: 0 },
+  });
+  expect(events.at(-1)).toEqual({ type: "attempt_end", attempt: 2, durationMs: 4 });
+});
+
+test("a throwing attempt listener escapes without sending another request", async () => {
+  const { provider, calls } = setup([error(500), sse([STOP, DONE])]);
+  const failure = new Error("listener");
+  await expect(
+    runAgent({
+      provider,
+      registry: createRegistry([]),
+      ctx: { ws: new Workspace(os.tmpdir()), reads: new ReadTracker() },
+      messages: [],
+      emit: (e) => {
+        if (e.type === "attempt_end") throw failure;
+      },
+    }),
+  ).rejects.toBe(failure);
+  expect(calls).toHaveLength(1);
+});
+
+test("cancellation retains reported usage and the delivered prefix before closing the turn", async () => {
+  const ctrl = new AbortController();
+  const { provider } = setup([
+    sse([
+      data({ choices: [{ delta: { content: "part" } }], usage: { completion_tokens: 2 } }),
+      "STALL",
+    ]),
+  ]);
+  const events: string[] = [];
+  let failure: APIError | undefined;
+  const result = await runAgent({
+    provider,
+    registry: createRegistry([]),
+    ctx: { ws: new Workspace(os.tmpdir()), reads: new ReadTracker() },
+    messages: [],
+    signal: ctrl.signal,
+    emit: (e) => {
+      events.push(e.type);
+      if (e.type === "text_delta") ctrl.abort();
+      if (e.type === "attempt_end") failure = e.error;
+    },
+  });
+  expect(failure?.kind).toBe("cancelled");
+  expect(result.kind).toBe("cancelled");
+  expect(result.usage).toEqual(callUsage({ outputTokens: 2 }));
+  expect(events.slice(-4)).toEqual(["attempt_end", "message_append", "turn_end", "agent_end"]);
 });
