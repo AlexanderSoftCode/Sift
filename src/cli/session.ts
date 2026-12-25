@@ -121,7 +121,7 @@ export class Session {
         signal: controller.signal,
         emit: (event) => {
           this.opts.recorder?.record(event);
-          if (event.type === "turn_end") {
+          if (event.type === "turn_end" && event.agentId === "0") {
             this.totals = addUsage(this.totals, event.usage);
           }
           emit?.(event);

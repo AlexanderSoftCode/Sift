@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readdirSync, rmSync, writeSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import * as loop from "../agent/loop";
 import { runAgent } from "../agent/loop";
 import { Output } from "../cli/output";
 import { Session } from "../cli/session";
@@ -20,7 +21,8 @@ import type { LogRecord } from "./schema";
 function history(records: LogRecord[]) {
   const messages: Message[] = [];
   let checkpoint = 0;
-  for (const { type, data } of records) {
+  for (const { type, data, agentId } of records) {
+    if (agentId !== "0") continue;
     if (type === "run_start" || type === "session_prompt") {
       checkpoint = messages.length;
       messages.push(...data.messages);
@@ -472,6 +474,49 @@ test("session prompts log only new messages and successful selection changes", a
     expect(history(log)).toEqual([...(provider.requests[2]?.messages ?? []), text("answer")]);
     expect(session.usage.calls).toBe(3);
   } finally {
+    recorder.close();
+  }
+});
+
+test("a shared listener records child turns without charging them to session usage", async () => {
+  const parent = callUsage({ inputTokens: 12 });
+  const child = callUsage({ inputTokens: 34 });
+  const { session, recorder, records } = interactive(
+    new ScriptedProvider([{ reply: text("parent"), usage: parent }]),
+  );
+  const run = loop.runAgent;
+  const spy = spyOn(loop, "runAgent").mockImplementationOnce(async (options) => {
+    await run({
+      ...options,
+      provider: new ScriptedProvider([{ reply: text("child"), usage: child }]),
+      agentId: "1",
+      parentId: "0",
+    });
+    return run(options);
+  });
+  try {
+    const result = await session.submit("run");
+    const log = await records();
+    expect(result).toMatchObject({ messages: history(log), usage: parent });
+    expect(log.filter((r) => r.agentId === "1").every((r) => r.parentId === "0")).toBe(true);
+    const totals = new Map<string, typeof parent>();
+    for (const record of log) {
+      if (record.type === "turn_end") {
+        totals.set(
+          record.agentId,
+          addUsage(totals.get(record.agentId) ?? ZERO_USAGE, record.data.usage),
+        );
+      }
+    }
+    expect(totals).toEqual(
+      new Map([
+        ["0", parent],
+        ["1", child],
+      ]),
+    );
+    expect(session.usage).toEqual(parent);
+  } finally {
+    spy.mockRestore();
     recorder.close();
   }
 });
