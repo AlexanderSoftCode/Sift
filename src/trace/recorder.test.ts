@@ -4,10 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { runAgent } from "../agent/loop";
 import { Output } from "../cli/output";
+import { Session } from "../cli/session";
 import { MemoryStream } from "../cli/test_streams";
 import { APIError } from "../provider/errors";
 import { calls, ScriptedProvider, text, toolCall } from "../provider/scripted";
-import { addUsage, callUsage, UNKNOWN_USAGE, ZERO_USAGE } from "../provider/types";
+import { addUsage, callUsage, type Message, UNKNOWN_USAGE, ZERO_USAGE } from "../provider/types";
 import { ReadTracker } from "../tools/read_tracker";
 import { createRegistry } from "../tools/registry";
 import { Workspace } from "../tools/workspace";
@@ -17,11 +18,17 @@ import { createRecorder } from "./recorder";
 import type { LogRecord } from "./schema";
 
 function history(records: LogRecord[]) {
-  return records.flatMap((record) => {
-    if (record.type === "run_start") return record.data.messages;
-    if (record.type === "message_append") return [record.data.message];
-    return [];
-  });
+  const messages: Message[] = [];
+  let checkpoint = 0;
+  for (const { type, data } of records) {
+    if (type === "run_start" || type === "session_prompt") {
+      checkpoint = messages.length;
+      messages.push(...data.messages);
+    } else if (type === "message_append") messages.push(data.message);
+    else if (type === "session_clear") messages.length = 0;
+    else if (type === "session_rollback") messages.length = checkpoint;
+  }
+  return messages;
 }
 
 let dir: string;
@@ -372,4 +379,99 @@ test("parallel tool results append in call order after both tools finish", async
     }),
   ).toEqual(["b", "a", "a", "b", "end", "end"]);
   expect(result.messages).toEqual(history(records));
+});
+
+function interactive(provider: ScriptedProvider) {
+  const recorder = createRecorder({
+    dir,
+    tools: [],
+    scrub: (s) => s,
+    warn: (message) => {
+      throw new Error(message);
+    },
+  });
+  const session = new Session({
+    workspace: new Workspace(dir),
+    registry: createRegistry([]),
+    initial: { provider: "test", model: "a" },
+    providers: { create: () => provider, activate: async () => undefined },
+    date: "2026-12-25",
+    recorder,
+  });
+  async function records() {
+    const dirs = readdirSync(dir);
+    expect(dirs).toHaveLength(1);
+    return (await readLog(path.join(dir, String(dirs[0]), "events.jsonl"))).records;
+  }
+  return { session, recorder, records };
+}
+
+test("a listener throwing at agent_end rolls back just that prompt, even at EOF", async () => {
+  const provider = new ScriptedProvider(() => ({ reply: text("answer") }));
+  const { session, recorder, records } = interactive(provider);
+  const failure = new Error("render failed");
+  try {
+    for (const prompt of ["first", "follow-up"]) {
+      const before = session.turnCount ? history(await records()) : [];
+      await expect(
+        session.submit("discard", (event) => {
+          if (event.type === "agent_end") throw failure;
+        }),
+      ).rejects.toBe(failure);
+      const log = await records();
+      expect(history(log)).toEqual(before);
+      expect(log.slice(-2).map((r) => r.type)).toEqual(["agent_end", "session_rollback"]);
+      await session.submit(prompt);
+      const request = provider.requests.at(-1)?.messages;
+      expect(request).toEqual(history(await records()).slice(0, -1));
+      expect(request?.at(-1)?.content).toContain(prompt);
+    }
+    expect(session.usage.calls).toBe(4);
+  } finally {
+    recorder.close();
+  }
+});
+
+test("session prompts log only new messages and successful selection changes", async () => {
+  const provider = new ScriptedProvider(() => ({ reply: text("answer") }));
+  const { session, recorder, records } = interactive(provider);
+  const initial = { provider: "test", model: "b" };
+  const effort = { ...initial, effort: "high" };
+  const switched = { provider: "other", model: "c" };
+  try {
+    session.clear();
+    await session.select(initial);
+    expect(readdirSync(dir)).toEqual([]);
+    await session.submit("first");
+    expect((await records())[0]?.data).toMatchObject(initial);
+    await session.select(effort);
+    await expect(
+      session.select(switched, async () => {
+        throw new Error("failed");
+      }),
+    ).rejects.toThrow("failed");
+    await session.select(switched);
+    await session.submit("second");
+    expect(history(await records())).toEqual([
+      ...(provider.requests[1]?.messages ?? []),
+      text("answer"),
+    ]);
+    session.clear();
+    expect(history(await records())).toEqual([]);
+    await session.submit("third");
+    const log = await records();
+    expect(log.filter((r) => r.type === "session_select").map((r) => r.data)).toEqual([
+      effort,
+      switched,
+    ]);
+    expect(log.filter((r) => r.type === "session_prompt").map((r) => r.data.messages)).toEqual([
+      [{ role: "user", content: "second" }],
+      [...(provider.requests[2]?.messages ?? [])],
+    ]);
+    expect(log.filter((r) => r.type === "turn_start").map((r) => r.data.turn)).toEqual([1, 1, 1]);
+    expect(history(log)).toEqual([...(provider.requests[2]?.messages ?? []), text("answer")]);
+    expect(session.usage.calls).toBe(3);
+  } finally {
+    recorder.close();
+  }
 });
