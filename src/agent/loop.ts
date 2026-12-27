@@ -82,8 +82,8 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
 
     emit({ type: "turn_start", turn });
     let turnUsage = ZERO_USAGE;
-    function countReport(report: Usage) {
-      if (report.unknownCalls) return;
+    function countReport(report: Usage | undefined) {
+      if (!report || report.unknownCalls) return;
       // Reports share the one logical call started by this turn.
       turnUsage = turnUsage.unknownCalls
         ? { ...report, calls: 1 }
@@ -117,19 +117,17 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
       const req = { messages: [...messages], tools: registry.definitions };
       for await (const event of provider.stream(req, signal)) {
         if (event.type === "attempt_end") {
-          if (event.usage) countReport(event.usage);
+          countReport(event.usage);
           forward(!event.usage && discardedUsage ? { ...event, usage: discardedUsage } : event);
           continue;
         }
-        // Drain buffered output so the cancelled request can still report its attempt.
-        if (signal.aborted) {
-          // A completed request can race cancellation. Its reply won't get a message_end.
-          if (event.type === "done" && !event.usage.unknownCalls) {
-            countReport(event.usage);
-            discardedUsage = { ...event.usage, calls: 0 };
-          }
-          continue;
+        // A completed request can race cancellation. Its reply won't get a message_end.
+        if (signal.aborted && event.type === "done" && !event.usage.unknownCalls) {
+          countReport(event.usage);
+          discardedUsage = { ...event.usage, calls: 0 };
         }
+        // Drain buffered output so the cancelled request can still report its attempt.
+        if (signal.aborted) continue;
         if (done) throw new Error(`model stream yielded ${event.type} after its final message`);
         if (event.type === "done") {
           done = event;

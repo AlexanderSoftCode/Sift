@@ -95,22 +95,16 @@ export function parseKeys(chunk: string, paste: PasteState): KeyEvent[] {
     if (ch === "\x1b") {
       // Escape sequence or bare Escape key
       const next = chunk[i + 1];
-      if (next === "[") {
-        // CSI sequence: \x1b[ ... final byte (0x40..0x7E)
-        let j = i + 2;
-        while (j < chunk.length) {
-          const c = chunk.charCodeAt(j);
-          if (c >= 0x40 && c <= 0x7e) break;
-          j++;
-        }
-        if (j < chunk.length) {
-          const seq = chunk.slice(i + 2, j + 1);
-          const mapped = mapCsi(seq);
-          if (mapped) keys.push(mapped);
-          i = j + 1;
-          continue;
-        }
-      } else if (next === "O" && i + 2 < chunk.length) {
+      // CSI sequence: \x1b[ ... final byte (0x40..0x7E)
+      const finalOffset = next === "[" ? chunk.slice(i + 2).search(/[\x40-\x7e]/) : -1;
+      if (finalOffset !== -1) {
+        const end = i + 2 + finalOffset + 1;
+        const mapped = mapCsi(chunk.slice(i + 2, end));
+        if (mapped) keys.push(mapped);
+        i = end;
+        continue;
+      }
+      if (next === "O" && i + 2 < chunk.length) {
         const mapped = mapSs3(chunk[i + 2] as string);
         if (mapped) keys.push(mapped);
         i += 3;
