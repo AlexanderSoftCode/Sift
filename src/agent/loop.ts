@@ -82,8 +82,8 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
 
     emit({ type: "turn_start", turn });
     let turnUsage = ZERO_USAGE;
-    function countReport(report: Usage) {
-      if (report.unknownCalls) return;
+    function countReport(report: Usage | undefined) {
+      if (!report || report.unknownCalls) return;
       // Reports share the one logical call started by this turn.
       turnUsage = turnUsage.unknownCalls
         ? { ...report, calls: 1 }
@@ -94,42 +94,47 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
       emit({ type: "turn_end", turn, usage: turnUsage });
     };
 
+    if (signal.aborted) {
+      endTurn();
+      return finish({ kind: "cancelled" });
+    }
+
     let text = "";
     let done: Extract<ProviderEvent, { type: "done" }> | undefined;
+    let discardedUsage: Usage | undefined;
     let emitFailure: { readonly error: unknown } | undefined;
+    const forward = (event: Exclude<ProviderEvent, { type: "done" }>) => {
+      try {
+        emit(event);
+      } catch (error) {
+        emitFailure = { error };
+        throw error;
+      }
+    };
+
+    turnUsage = UNKNOWN_USAGE;
     try {
-      if (!signal.aborted) {
-        turnUsage = UNKNOWN_USAGE;
-        const req = { messages: [...messages], tools: registry.definitions };
-        let discardedUsage: Usage | undefined;
-        for await (let event of provider.stream(req, signal)) {
-          if (event.type === "attempt_end") {
-            if (event.usage) countReport(event.usage);
-            else if (discardedUsage) event = { ...event, usage: discardedUsage };
-          } else {
-            // Drain buffered output so the cancelled request can still report its attempt.
-            if (signal.aborted) {
-              // A completed request can race cancellation. Its reply won't get a message_end.
-              if (event.type === "done" && !event.usage.unknownCalls) {
-                countReport(event.usage);
-                discardedUsage = { ...event.usage, calls: 0 };
-              }
-              continue;
-            }
-            if (done) throw new Error(`model stream yielded ${event.type} after its final message`);
-            if (event.type === "done") {
-              done = event;
-              continue;
-            }
-            if (event.type === "text_delta") text += event.text;
-          }
-          try {
-            emit(event);
-          } catch (error) {
-            emitFailure = { error };
-            throw error;
-          }
+      const req = { messages: [...messages], tools: registry.definitions };
+      for await (const event of provider.stream(req, signal)) {
+        if (event.type === "attempt_end") {
+          countReport(event.usage);
+          forward(!event.usage && discardedUsage ? { ...event, usage: discardedUsage } : event);
+          continue;
         }
+        // A completed request can race cancellation. Its reply won't get a message_end.
+        if (signal.aborted && event.type === "done" && !event.usage.unknownCalls) {
+          countReport(event.usage);
+          discardedUsage = { ...event.usage, calls: 0 };
+        }
+        // Drain buffered output so the cancelled request can still report its attempt.
+        if (signal.aborted) continue;
+        if (done) throw new Error(`model stream yielded ${event.type} after its final message`);
+        if (event.type === "done") {
+          done = event;
+          continue;
+        }
+        if (event.type === "text_delta") text += event.text;
+        forward(event);
       }
       if (!done && !signal.aborted) throw new Error("model stream ended without a final message");
     } catch (err) {

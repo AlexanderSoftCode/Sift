@@ -48,6 +48,17 @@ describe("parseKeys", () => {
     ]);
   });
 
+  test("a CSI sequence without a final byte falls through to a bare Escape and text", () => {
+    expect(parseKeys("\x1b[", createPasteState())).toEqual([
+      { kind: "escape" },
+      { kind: "text", text: "[" },
+    ]);
+    expect(parseKeys("\x1b[1;5", createPasteState())).toEqual([
+      { kind: "escape" },
+      { kind: "text", text: "[1;5" },
+    ]);
+  });
+
   test("reassembles bracketed paste across chunks", () => {
     const paste = createPasteState();
     expect(parseKeys("\x1b[200~hello ", paste)).toEqual([]);
