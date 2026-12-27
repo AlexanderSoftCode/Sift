@@ -82,6 +82,7 @@ typeAware = true
 "default-case-last" = "error"
 "unicorn/no-instanceof-array" = "error"
 "array-callback-return" = "error"
+"max-depth" = ["error", { max = 4 }]
 
 # Tests
 [[lint.overrides]]
