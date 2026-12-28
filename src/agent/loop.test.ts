@@ -1244,6 +1244,70 @@ describe("runAgent: events and ids", () => {
     expect(end).toMatchObject({ turn: 1, usage: UNKNOWN_USAGE });
   });
 
+  const lost = new APIError("network", "connection lost");
+  const seven = callUsage({ inputTokens: 7 });
+  const dropped: ProviderEvent = {
+    type: "attempt_end",
+    attempt: 1,
+    durationMs: 1,
+    error: lost,
+    usage: { ...seven, calls: 0 },
+  };
+  const silent: ProviderEvent = { type: "attempt_end", attempt: 2, durationMs: 1, error: lost };
+  const succeeded: ProviderEvent = { type: "attempt_end", attempt: 2, durationMs: 1 };
+  const reply = (usage: Usage): ProviderEvent => ({
+    type: "done",
+    message: text("ok"),
+    finishReason: "stop",
+    usage,
+  });
+  const partial: Usage = {
+    ...seven,
+    unknownCalls: 1,
+    reported: { ...seven.reported, inputTokens: "partial" },
+  };
+  test.each<[string, ProviderEvent[], RunResult["kind"], Usage]>([
+    ["the retry succeeds", [dropped, reply(UNKNOWN_USAGE), succeeded], "done", partial],
+    ["the retry is cancelled", [dropped, silent], "cancelled", partial],
+    [
+      "a cancel discards the retry's reply",
+      [dropped, reply(UNKNOWN_USAGE), succeeded],
+      "cancelled",
+      partial,
+    ],
+    ["the retry fails", [dropped, silent], "error", partial],
+    ["no retry was sent", [dropped], "cancelled", seven],
+    [
+      "only the first attempt was silent",
+      [{ ...silent, attempt: 1 }, reply(seven), succeeded],
+      "done",
+      seven,
+    ],
+  ])("usage is partial only when the last attempt is silent: %s", async (_, stream, kind, want) => {
+    const controller = new AbortController();
+    const events: AgentEvent[] = [];
+    const provider: Provider = {
+      async *stream() {
+        yield* stream;
+        if (kind !== "done") throw lost;
+      },
+    };
+    const result = await runAgent({
+      provider,
+      registry,
+      ctx,
+      messages: START,
+      signal: controller.signal,
+      emit: (e) => {
+        events.push(e);
+        if (kind === "cancelled" && e.type === "attempt_end") controller.abort();
+      },
+    });
+    expect(result.kind).toBe(kind);
+    expect(result.usage).toEqual(want);
+    expect(events.find((e) => e.type === "turn_end")?.usage).toEqual(want);
+  });
+
   test("agent_end carries the same result runAgent returns", async () => {
     const { result, events } = await run([{ reply: text("ok") }]);
     const end = events.at(-1);

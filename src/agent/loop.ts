@@ -82,7 +82,9 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
 
     emit({ type: "turn_start", turn });
     let turnUsage = ZERO_USAGE;
+    let lastReportMissing = false;
     function countReport(report: Usage | undefined) {
+      lastReportMissing = !report || report.unknownCalls > 0;
       if (!report || report.unknownCalls) return;
       // Reports share the one logical call started by this turn.
       turnUsage = turnUsage.unknownCalls
@@ -90,6 +92,9 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
         : addUsage(turnUsage, { ...report, calls: 0 });
     }
     const endTurn = () => {
+      if (lastReportMissing && !turnUsage.unknownCalls) {
+        turnUsage = { ...addUsage(turnUsage, UNKNOWN_USAGE), calls: 1 };
+      }
       usage = addUsage(usage, turnUsage);
       emit({ type: "turn_end", turn, usage: turnUsage });
     };
@@ -116,15 +121,16 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
     try {
       const req = { messages: [...messages], tools: registry.definitions };
       for await (const event of provider.stream(req, signal)) {
+        // A successful attempt's usage is on `done`.
+        if (event.type === "attempt_end" && event.error) countReport(event.usage);
         if (event.type === "attempt_end") {
-          countReport(event.usage);
           forward(!event.usage && discardedUsage ? { ...event, usage: discardedUsage } : event);
           continue;
         }
         // A completed request can race cancellation. Its reply won't get a message_end.
-        if (signal.aborted && event.type === "done" && !event.usage.unknownCalls) {
+        if (signal.aborted && event.type === "done") {
           countReport(event.usage);
-          discardedUsage = { ...event.usage, calls: 0 };
+          discardedUsage = event.usage.unknownCalls ? undefined : { ...event.usage, calls: 0 };
         }
         // Drain buffered output so the cancelled request can still report its attempt.
         if (signal.aborted) continue;
