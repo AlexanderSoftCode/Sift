@@ -286,23 +286,19 @@ async function* attempt(
     signal.removeEventListener("abort", onAbort);
   }
 
-  const timing = {
+  const end = {
     type: "attempt_end" as const,
     attempt: attemptNumber,
     durationMs: transport.monotonic() - start,
     ...(firstOutputMs === undefined ? {} : { firstOutputMs }),
+    usage: parser.usage,
   };
   if (outcome instanceof APIError) {
-    const usage = parser.usage;
-    yield {
-      ...timing,
-      error: outcome,
-      ...(usage.unknownCalls ? {} : { usage: { ...usage, calls: 0 } }),
-    };
+    yield { ...end, error: outcome };
     throw outcome;
   }
   yield { ...outcome, message: { ...outcome.message, origin: format.origin } };
-  yield timing;
+  yield end;
 }
 
 function cancelled(signal: AbortSignal): APIError {

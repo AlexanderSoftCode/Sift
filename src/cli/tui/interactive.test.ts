@@ -8,7 +8,7 @@ import { z } from "zod";
 import { LocalExecutor } from "../../exec/local";
 import { calls, ScriptedProvider, text, toolCall } from "../../provider/scripted";
 import type { AssistantMessage, ModelRequest, Provider, ProviderEvent } from "../../provider/types";
-import { callUsage, UNKNOWN_USAGE } from "../../provider/types";
+import { callUsage } from "../../provider/types";
 import { createTools } from "../../tools/index";
 import { createRegistry, defineTool, type ToolRegistry } from "../../tools/registry";
 import { resolveRipgrep } from "../../tools/ripgrep";
@@ -85,7 +85,6 @@ class PacedProvider implements Provider {
       type: "done",
       message,
       finishReason: message.tool_calls?.length ? "tool_calls" : "stop",
-      usage: UNKNOWN_USAGE,
     };
   }
 }

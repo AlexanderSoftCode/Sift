@@ -363,7 +363,6 @@ function createResponsesParser(): SSEParser {
         finishReason: finalReason,
         model,
         rawUsage,
-        usage: callUsage(counts),
       };
     },
   };

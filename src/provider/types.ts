@@ -105,7 +105,6 @@ export function addUsage(a: Usage, b: Usage): Usage {
 export interface Completion {
   readonly message: AssistantMessage;
   readonly finishReason: FinishReason;
-  readonly usage: Usage;
   readonly model?: string;
   readonly rawUsage?: Readonly<Record<string, unknown>>;
 }
@@ -122,7 +121,8 @@ export type ProviderEvent =
       readonly durationMs: number;
       readonly firstOutputMs?: number;
       readonly error?: APIError;
-      readonly usage?: Usage;
+      /** What this attempt reported, or UNKNOWN_USAGE. The turn's total is on `turn_end`. */
+      readonly usage: Usage;
     }
   | { readonly type: "text_delta"; readonly text: string }
   | { readonly type: "reasoning_delta"; readonly text: string }

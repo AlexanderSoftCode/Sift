@@ -101,6 +101,7 @@ test("one wall anchor and monotonic offsets, serialized tools hash and turn usag
     "run_start",
     "agent_start",
     "turn_start",
+    "attempt_end",
     "message_end",
     "message_append",
     "tool_start",
@@ -108,6 +109,7 @@ test("one wall anchor and monotonic offsets, serialized tools hash and turn usag
     "message_append",
     "turn_end",
     "turn_start",
+    "attempt_end",
     "message_end",
     "message_append",
     "turn_end",
@@ -140,7 +142,6 @@ test("late credentials are removed from nested provider data, arguments and erro
     agentId,
     type: "message_end",
     message: { ...calls(call), responsesItems: [{ nested: [secret], [secret]: secret }] },
-    usage: UNKNOWN_USAGE,
     model: "served",
     rawUsage: { custom: 1 },
     finishReason: "tool_calls",
@@ -278,7 +279,6 @@ test("arguments and output are logged byte for byte except for escaped credentia
       ...calls({ id: "a", type: "function", function: { name: "bash", arguments: args } }),
       responsesItems: [{ type: "function_call", arguments: args }],
     },
-    usage: UNKNOWN_USAGE,
     finishReason: "tool_calls",
   });
   recorder.record({ type: "tool_start", agentId: "0", name: "bash", callId: "a", args });
@@ -343,7 +343,7 @@ for (const finishReason of ["length", "content_filter", "cancel"] as const) {
         "run_start",
         "agent_start",
         "turn_start",
-        ...(cancelled ? [] : ["message_end" as const]),
+        ...(cancelled ? [] : ["attempt_end" as const, "message_end" as const]),
         ...(content.trim() ? ["message_append" as const] : []),
         "turn_end",
         "agent_end",
@@ -582,11 +582,10 @@ test("request gaps and usage span a refresh, a dropped stream and a follow-up pr
       [1, 107, 112, 5],
     ]);
     expect(attempts[0]?.data.error).toMatchObject({ kind: "auth", status: 401 });
-    expect(attempts[1]?.data.usage).toEqual({ ...callUsage({ inputTokens: 7 }), calls: 0 });
-    expect(attempts[2]?.data.usage).toBeUndefined();
-    expect(
-      log.filter((r) => r.type === "message_end").map((r) => r.data.usage.inputTokens),
-    ).toEqual([3, 3]);
+    expect(attempts[1]?.data.usage).toEqual(callUsage({ inputTokens: 7 }));
+    expect(attempts.filter((r) => !r.data.error).map((r) => r.data.usage.inputTokens)).toEqual([
+      3, 3,
+    ]);
     for (const type of ["turn_end", "agent_end"] as const) {
       const totals = log.flatMap((r) => (r.type === type ? [r.data.usage] : []));
       expect(totals.map((u) => u.inputTokens)).toEqual([10, 3]);

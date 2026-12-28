@@ -305,6 +305,7 @@ describe("runAgent: acceptance", () => {
       "agent_start",
       ...[1, 2, 3, 4].flatMap(() => [
         "turn_start",
+        "attempt_end",
         "message_end",
         "message_append",
         "tool_start",
@@ -315,6 +316,7 @@ describe("runAgent: acceptance", () => {
       "turn_start",
       "text_delta",
       "text_delta",
+      "attempt_end",
       "message_end",
       "message_append",
       "turn_end",
@@ -332,6 +334,7 @@ describe("runAgent: termination", () => {
     expect(types(events)).toEqual([
       "agent_start",
       "turn_start",
+      "attempt_end",
       "message_end",
       "message_append",
       "turn_end",
@@ -435,6 +438,7 @@ describe("runAgent: termination", () => {
       expect(types(events)).toEqual([
         "agent_start",
         "turn_start",
+        "attempt_end",
         "message_end",
         "turn_end",
         "agent_end",
@@ -1045,8 +1049,8 @@ describe("runAgent: cancel", () => {
       [
         { type: "text_delta", text: "Hel" },
         { type: "text_delta", text: "lo" },
-        { type: "done", message: text("Hello"), finishReason: "stop", usage: usage(10, 2) },
-        { type: "attempt_end", attempt: 1, durationMs: 9 },
+        { type: "done", message: text("Hello"), finishReason: "stop" },
+        { type: "attempt_end", attempt: 1, durationMs: 9, usage: usage(10, 2) },
       ],
       () => {
         closed = true;
@@ -1068,10 +1072,7 @@ describe("runAgent: cancel", () => {
     expect(closed).toBe(true);
     expect(result.kind).toBe("cancelled");
     expect(result.usage).toEqual(usage(10, 2));
-    expect(events.find((e) => e.type === "attempt_end")?.usage).toEqual({
-      ...usage(10, 2),
-      calls: 0,
-    });
+    expect(events.find((e) => e.type === "attempt_end")?.usage).toEqual(usage(10, 2));
     expect(result.messages).toEqual([SYSTEM, USER, text("Hel")]);
     expect(types(events)).toEqual([
       "agent_start",
@@ -1090,7 +1091,7 @@ describe("runAgent: cancel", () => {
     const reply = { ...calls(toolCall("c1", "echo", { v: "a" })), content: "Let me check" };
     const provider = bufferedProvider([
       { type: "text_delta", text: "Let me check" },
-      { type: "done", message: reply, finishReason: "tool_calls", usage: usage(10, 5) },
+      { type: "done", message: reply, finishReason: "tool_calls" },
     ]);
 
     const result = await runAgent({
@@ -1201,8 +1202,8 @@ describe("runAgent: provider errors", () => {
   test("a stream that yields done twice ends as error/provider and appends nothing", async () => {
     const events: AgentEvent[] = [];
     const provider = bufferedProvider([
-      { type: "done", message: text("first"), finishReason: "stop", usage: UNKNOWN_USAGE },
-      { type: "done", message: text("second"), finishReason: "stop", usage: UNKNOWN_USAGE },
+      { type: "done", message: text("first"), finishReason: "stop" },
+      { type: "done", message: text("second"), finishReason: "stop" },
     ]);
 
     const result = await runAgent({
@@ -1221,7 +1222,7 @@ describe("runAgent: provider errors", () => {
   test("a stream that yields text_delta after done ends as error/provider", async () => {
     const events: AgentEvent[] = [];
     const provider = bufferedProvider([
-      { type: "done", message: text("first"), finishReason: "stop", usage: UNKNOWN_USAGE },
+      { type: "done", message: text("first"), finishReason: "stop" },
       { type: "text_delta", text: "stray" },
     ]);
 
@@ -1258,7 +1259,7 @@ describe("runAgent: events and ids", () => {
     }
   });
 
-  test("message_end and turn_end carry that call's usage; the result sums all calls", async () => {
+  test("attempt_end and turn_end carry that call's usage; the result sums all calls", async () => {
     const { result, events } = await run([
       { reply: calls(toolCall("c1", "echo", { v: "a" })), usage: usage(10, 2, 0) },
       { reply: text("ok"), usage: usage(20, 3, 8), finishReason: "stop" },
@@ -1270,9 +1271,10 @@ describe("runAgent: events and ids", () => {
       [2, usage(20, 3, 8)],
     ]);
     const msgEnds = events.flatMap((e) => (e.type === "message_end" ? [e] : []));
-    expect(msgEnds.map((e) => [e.finishReason, e.usage])).toEqual([
-      ["tool_calls", usage(10, 2, 0)],
-      ["stop", usage(20, 3, 8)],
+    expect(msgEnds.map((e) => e.finishReason)).toEqual(["tool_calls", "stop"]);
+    expect(events.flatMap((e) => (e.type === "attempt_end" ? [e.usage] : []))).toEqual([
+      usage(10, 2, 0),
+      usage(20, 3, 8),
     ]);
     expect(msgEnds[1]?.message).toEqual(text("ok"));
   });
@@ -1284,6 +1286,16 @@ describe("runAgent: events and ids", () => {
     expect(end).toMatchObject({ turn: 1, usage: UNKNOWN_USAGE });
   });
 
+  test("a reply without an attempt_end keeps the reply and counts as unknown usage", async () => {
+    const provider = bufferedProvider([
+      { type: "done", message: text("ok"), finishReason: "stop" },
+    ]);
+    const result = await runAgent({ provider, registry, ctx, messages: START, emit: () => {} });
+    expect(result.kind).toBe("done");
+    expect(result.messages.at(-1)).toEqual(text("ok"));
+    expect(result.usage).toEqual(UNKNOWN_USAGE);
+  });
+
   const lost = new APIError("network", "connection lost");
   const seven = callUsage({ inputTokens: 7 });
   const dropped: ProviderEvent = {
@@ -1291,35 +1303,46 @@ describe("runAgent: events and ids", () => {
     attempt: 1,
     durationMs: 1,
     error: lost,
-    usage: { ...seven, calls: 0 },
+    usage: seven,
   };
-  const silent: ProviderEvent = { type: "attempt_end", attempt: 2, durationMs: 1, error: lost };
-  const succeeded: ProviderEvent = { type: "attempt_end", attempt: 2, durationMs: 1 };
-  const reply = (usage: Usage): ProviderEvent => ({
+  const silent: ProviderEvent = {
+    type: "attempt_end",
+    attempt: 2,
+    durationMs: 1,
+    error: lost,
+    usage: UNKNOWN_USAGE,
+  };
+  const succeeded = (usage: Usage): ProviderEvent => ({
+    type: "attempt_end",
+    attempt: 2,
+    durationMs: 1,
+    usage,
+  });
+  const reply: ProviderEvent = {
     type: "done",
     message: text("ok"),
     finishReason: "stop",
-    usage,
-  });
+  };
   const partial: Usage = {
     ...seven,
     unknownCalls: 1,
     reported: { ...seven.reported, inputTokens: "partial" },
   };
   test.each<[string, ProviderEvent[], RunResult["kind"], Usage]>([
-    ["the retry succeeds", [dropped, reply(UNKNOWN_USAGE), succeeded], "done", partial],
+    ["the retry succeeds", [dropped, reply, succeeded(UNKNOWN_USAGE)], "done", partial],
     ["the retry is cancelled", [dropped, silent], "cancelled", partial],
     [
       "a cancel discards the retry's reply",
-      [dropped, reply(UNKNOWN_USAGE), succeeded],
+      [dropped, reply, succeeded(UNKNOWN_USAGE)],
       "cancelled",
       partial,
     ],
     ["the retry fails", [dropped, silent], "error", partial],
     ["no retry was sent", [dropped], "cancelled", seven],
+    ["the stream fails after a completed attempt", [reply, succeeded(seven)], "error", seven],
     [
       "only the first attempt was silent",
-      [{ ...silent, attempt: 1 }, reply(seven), succeeded],
+      [{ ...silent, attempt: 1 }, reply, succeeded(seven)],
       "done",
       seven,
     ],
