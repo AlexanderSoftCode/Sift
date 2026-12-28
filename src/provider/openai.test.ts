@@ -1108,9 +1108,14 @@ test("tool fragments start output timing without blocking a retry, including usa
     firstOutputMs: 4,
     durationMs: 8,
     error: { status: 502 },
-    usage: { ...callUsage({ inputTokens: 0 }), calls: 0 },
+    usage: callUsage({ inputTokens: 0 }),
   });
-  expect(events.at(-1)).toEqual({ type: "attempt_end", attempt: 2, durationMs: 4 });
+  expect(events.at(-1)).toEqual({
+    type: "attempt_end",
+    attempt: 2,
+    durationMs: 4,
+    usage: callUsage({}),
+  });
 });
 
 test("a throwing attempt listener escapes without sending another request", async () => {

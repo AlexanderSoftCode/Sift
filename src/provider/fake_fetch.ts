@@ -145,5 +145,7 @@ export function texts(events: readonly ProviderEvent[]): string[] {
 export function final(events: readonly ProviderEvent[]) {
   const last = events.at(-2);
   if (last?.type !== "done") throw new Error("no done event");
-  return last;
+  const end = events.at(-1);
+  if (end?.type !== "attempt_end") throw new Error("no attempt_end");
+  return { ...last, usage: end.usage };
 }

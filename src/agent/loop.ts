@@ -51,6 +51,8 @@ export interface RunOptions {
   readonly maxRunTokens?: number;
 }
 
+type AttemptEnd = Extract<ProviderEvent, { type: "attempt_end" }>;
+
 interface CallOutcome {
   readonly content: string;
   readonly error?: ToolEndError;
@@ -94,32 +96,19 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
     }
 
     emit({ type: "turn_start", turn });
-    let turnUsage = ZERO_USAGE;
-    let lastReportMissing = false;
-    function countReport(report: Usage | undefined) {
-      lastReportMissing = !report || report.unknownCalls > 0;
-      if (!report || report.unknownCalls) return;
-      // Reports share the one logical call started by this turn.
-      turnUsage = turnUsage.unknownCalls
-        ? { ...report, calls: 1 }
-        : addUsage(turnUsage, { ...report, calls: 0 });
-    }
-    const endTurn = () => {
-      if (lastReportMissing && !turnUsage.unknownCalls) {
-        turnUsage = { ...addUsage(turnUsage, UNKNOWN_USAGE), calls: 1 };
-      }
+    const attempts: AttemptEnd[] = [];
+    const endTurn = (turnUsage = sumAttempts(attempts)) => {
       usage = addUsage(usage, turnUsage);
       emit({ type: "turn_end", turn, usage: turnUsage });
     };
 
     if (signal.aborted) {
-      endTurn();
+      endTurn(ZERO_USAGE);
       return finish({ kind: "cancelled" });
     }
 
     let text = "";
     let done: Extract<ProviderEvent, { type: "done" }> | undefined;
-    let discardedUsage: Usage | undefined;
     let emitFailure: { readonly error: unknown } | undefined;
     const forward = (event: Exclude<ProviderEvent, { type: "done" }>) => {
       try {
@@ -130,20 +119,13 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
       }
     };
 
-    turnUsage = UNKNOWN_USAGE;
     try {
       const req = { messages: [...messages], tools: registry.definitions };
       for await (const event of provider.stream(req, signal)) {
-        // A successful attempt's usage is on `done`.
-        if (event.type === "attempt_end" && event.error) countReport(event.usage);
         if (event.type === "attempt_end") {
-          forward(!event.usage && discardedUsage ? { ...event, usage: discardedUsage } : event);
+          attempts.push(event);
+          forward(event);
           continue;
-        }
-        // A completed request can race cancellation. Its reply won't get a message_end.
-        if (signal.aborted && event.type === "done") {
-          countReport(event.usage);
-          discardedUsage = event.usage.unknownCalls ? undefined : { ...event.usage, calls: 0 };
         }
         // Drain buffered output so the cancelled request can still report its attempt.
         if (signal.aborted) continue;
@@ -173,14 +155,11 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
       return finish({ kind: "cancelled" });
     }
 
-    countReport(done.usage);
-
     const message = withoutEmptyCalls(done.message);
     emit({
       type: "message_end",
       message,
       finishReason: done.finishReason,
-      usage: done.usage,
       model: done.model,
       rawUsage: done.rawUsage,
     });
@@ -217,6 +196,13 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
       return finish({ kind: "error", reason: "tool_crash", cause: batch.crash.cause });
     if (filtered) return finish(FILTERED);
   }
+}
+
+function sumAttempts(attempts: readonly AttemptEnd[]): Usage {
+  const reports = attempts.map((a) => a.usage);
+  // A silent last attempt makes the turn partial. An earlier silent one doesn't.
+  const counted = reports.filter((r, i) => !r.unknownCalls || i === reports.length - 1);
+  return { ...(counted.length ? counted.reduce(addUsage, ZERO_USAGE) : UNKNOWN_USAGE), calls: 1 };
 }
 
 function withoutEmptyCalls(message: AssistantMessage): AssistantMessage {

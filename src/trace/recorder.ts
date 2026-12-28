@@ -186,11 +186,11 @@ export function createRecorder(opts: Options): Recorder {
             append({ ...meta, type: event.type, data: { message: event.message } });
             break;
           case "message_end": {
-            const { message, finishReason, usage, model, rawUsage } = event;
+            const { message, finishReason, model, rawUsage } = event;
             append({
               ...meta,
               type: event.type,
-              data: { message, finishReason, usage, model, rawUsage },
+              data: { message, finishReason, model, rawUsage },
             });
           }
         }

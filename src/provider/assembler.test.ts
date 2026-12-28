@@ -37,7 +37,7 @@ function calls(...c: Delta[]): Delta {
 function run(chunks: unknown[]) {
   const a = new StreamAssembler();
   const visible = chunks.map((c) => a.push(c));
-  return { visible, result: a.finish() };
+  return { visible, result: { ...a.finish(), usage: a.usage } };
 }
 
 function thrown(fn: () => unknown): APIError {

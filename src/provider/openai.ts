@@ -171,7 +171,7 @@ function createChatCompletionsParser(): SSEParser {
     },
     push(data: string): ProviderEvent[] | "stop" {
       if (data === "[DONE]") return "stop";
-      const delta = assembler.pushDelta(parseChunk(data));
+      const delta = assembler.pushDelta(parseJSON(data));
       const events: ProviderEvent[] = [];
       if (delta.reasoning !== undefined) {
         events.push({ type: "reasoning_delta", text: delta.reasoning });
@@ -286,23 +286,19 @@ async function* attempt(
     signal.removeEventListener("abort", onAbort);
   }
 
-  const timing = {
+  const end = {
     type: "attempt_end" as const,
     attempt: attemptNumber,
     durationMs: transport.monotonic() - start,
     ...(firstOutputMs === undefined ? {} : { firstOutputMs }),
+    usage: parser.usage,
   };
   if (outcome instanceof APIError) {
-    const usage = parser.usage;
-    yield {
-      ...timing,
-      error: outcome,
-      ...(usage.unknownCalls ? {} : { usage: { ...usage, calls: 0 } }),
-    };
+    yield { ...end, error: outcome };
     throw outcome;
   }
   yield { ...outcome, message: { ...outcome.message, origin: format.origin } };
-  yield timing;
+  yield end;
 }
 
 function cancelled(signal: AbortSignal): APIError {
@@ -317,17 +313,15 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function parseChunk(data: string): unknown {
-  let json: unknown;
+export function parseJSON(data: string): unknown {
   try {
-    json = JSON.parse(data);
+    return JSON.parse(data);
   } catch (err) {
     throw new APIError("server", "invalid model stream: a chunk was not valid JSON", {
       code: "invalid_stream",
       cause: err,
     });
   }
-  return json;
 }
 
 function toAPIError(caught: unknown, signal: AbortSignal): APIError {

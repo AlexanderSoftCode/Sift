@@ -981,7 +981,12 @@ test("a failed tool stream reports first output and merged usage before retry", 
     firstOutputMs: 3,
     durationMs: 6,
     error: { kind: "server" },
-    usage: { ...callUsage({ inputTokens: 9, outputTokens: 2 }), calls: 0 },
+    usage: callUsage({ inputTokens: 9, outputTokens: 2 }),
   });
-  expect(events.at(-1)).toEqual({ type: "attempt_end", attempt: 2, durationMs: 3 });
+  expect(events.at(-1)).toEqual({
+    type: "attempt_end",
+    attempt: 2,
+    durationMs: 3,
+    usage: callUsage({ inputTokens: 10, outputTokens: 3, cacheReadTokens: 4 }),
+  });
 });

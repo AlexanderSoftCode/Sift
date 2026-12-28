@@ -5,7 +5,6 @@ import { z } from "zod";
 import { LocalExecutor } from "../../exec/local";
 import { calls, ScriptedProvider, text, toolCall } from "../../provider/scripted";
 import type { AssistantMessage, ModelRequest, Provider, ProviderEvent } from "../../provider/types";
-import { UNKNOWN_USAGE } from "../../provider/types";
 import { tempDirs } from "../../test_dir";
 import { createTools } from "../../tools/index";
 import { createRegistry, defineTool } from "../../tools/registry";
@@ -52,7 +51,6 @@ class PacedProvider implements Provider {
       type: "done",
       message,
       finishReason: message.tool_calls?.length ? "tool_calls" : "stop",
-      usage: UNKNOWN_USAGE,
     };
   }
 }
