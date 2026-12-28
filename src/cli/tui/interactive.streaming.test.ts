@@ -140,13 +140,15 @@ describe("runInteractive (regression specs)", () => {
       expect(s.stdin.rawMode).toBe(true);
 
       s.stdin.send("/model deepseek-chat\r");
-      await Bun.sleep(20);
+      await waitFor(s.screen, (rows) =>
+        rows.some((r) => r.includes("Switched model to deepseek-chat")),
+      );
       expect(models).toEqual([MODEL, "deepseek-chat"]);
 
       await s.ask("update hello.txt");
       await s.ask("and confirm");
       s.stdin.send("/help\r");
-      await Bun.sleep(20);
+      await waitFor(s.screen, (rows) => rows.some((r) => r.includes("/thinking")));
 
       const all = await allLines(s.screen);
       const joined = all.join("\n");
