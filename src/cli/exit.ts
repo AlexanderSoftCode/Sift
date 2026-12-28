@@ -8,6 +8,7 @@ export const EXIT = {
   outputLimit: 4,
   contextLimit: 5,
   logWrite: 6,
+  tokenLimit: 7,
 } as const;
 
 export const SIGNAL_NUMBERS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const;
@@ -28,6 +29,8 @@ export function exitCodeFor(end: RunEnd, signal?: CancelSignal): number {
       return EXIT.error;
     case "turn_limit":
       return EXIT.turnLimit;
+    case "token_limit":
+      return EXIT.tokenLimit;
     case "output_limit":
       return EXIT.outputLimit;
     case "context_limit":

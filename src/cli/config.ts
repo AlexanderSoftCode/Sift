@@ -1,9 +1,11 @@
 import os from "node:os";
 import path from "node:path";
+import { DEFAULT_MAX_RUN_TOKENS } from "../agent/loop";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const KNOWN_FIELDS = new Set(["provider", "providers", "model", "contextFile"]);
+const KNOWN_FIELDS = new Set(["provider", "providers", "model", "contextFile", "maxRunTokens"]);
+const MAX_RUN_TOKENS_CAP = 100_000_000;
 
 export class ConfigError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -21,6 +23,7 @@ export interface Config {
   readonly model: string;
   readonly providers: Readonly<Record<string, ProviderConfig>>;
   readonly contextFile: boolean;
+  readonly maxRunTokens: number;
 }
 export const API_EXAMPLE =
   '{ "provider": "openai", "model": "<model>", "providers": { "openai": { "baseUrl": "https://api.openai.com/v1", "apiKeyEnv": "OPENAI_API_KEY" } } }';
@@ -105,6 +108,7 @@ export function parseConfig(raw: unknown, file: string): LoadedConfig {
       providers,
       model: requiredString(fields, "model", file),
       contextFile: contextFileField(fields, file),
+      maxRunTokens: maxRunTokensField(fields, file),
     },
     warnings,
   };
@@ -119,6 +123,21 @@ function contextFileField(fields: Record<string, unknown>, file: string): boolea
     throw new ConfigError(`${file}: contextFile must be true or false`);
   }
   return contextFile;
+}
+
+function maxRunTokensField(fields: Record<string, unknown>, file: string): number {
+  const { maxRunTokens = DEFAULT_MAX_RUN_TOKENS } = fields;
+  if (
+    typeof maxRunTokens !== "number" ||
+    !Number.isInteger(maxRunTokens) ||
+    maxRunTokens < 1 ||
+    maxRunTokens > MAX_RUN_TOKENS_CAP
+  ) {
+    throw new ConfigError(
+      `${file}: maxRunTokens must be a whole number from 1 to ${MAX_RUN_TOKENS_CAP}`,
+    );
+  }
+  return maxRunTokens;
 }
 
 function requiredString(fields: Record<string, unknown>, name: string, file: string): string {

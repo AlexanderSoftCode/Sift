@@ -13,6 +13,7 @@ import type { AgentEvent, AgentEventBody, RunEnd, RunResult, ToolEndError } from
 import { FifoRwLock } from "./rwlock";
 
 export const MAX_TURNS = 50;
+export const DEFAULT_MAX_RUN_TOKENS = 30_000_000;
 
 export const NOT_RUN = "[cancelled: not run]";
 export const INTERRUPTED = "[cancelled: interrupted while running]";
@@ -40,6 +41,12 @@ export interface RunOptions {
   readonly signal?: AbortSignal;
   readonly agentId?: string;
   readonly parentId?: string;
+  /**
+   * Stops the run before a model call once its input (cached included) plus output reaches this.
+   * A call's size is known only afterwards, so the last call can overshoot. Calls that report no
+   * usage add nothing; the turn limit bounds those.
+   */
+  readonly maxRunTokens?: number;
 }
 
 interface CallOutcome {
@@ -54,7 +61,7 @@ interface BatchOutcome {
 }
 
 export async function runAgent(opts: RunOptions): Promise<RunResult> {
-  const { provider, registry } = opts;
+  const { provider, registry, maxRunTokens = DEFAULT_MAX_RUN_TOKENS } = opts;
   const signal = opts.signal ?? new AbortController().signal;
   const ctx: ToolContext = { ...opts.ctx, signal };
   const agentId = opts.agentId ?? "0";
@@ -79,6 +86,9 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
   for (let turn = 1; ; turn++) {
     if (signal.aborted) return finish({ kind: "cancelled" });
     if (turn > MAX_TURNS) return finish({ kind: "turn_limit" });
+    if (usage.inputTokens + usage.outputTokens >= maxRunTokens) {
+      return finish({ kind: "token_limit" });
+    }
 
     emit({ type: "turn_start", turn });
     let turnUsage = ZERO_USAGE;

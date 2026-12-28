@@ -49,6 +49,8 @@ Config file (JSON):
   ${API_EXAMPLE}
   The API key is read from the environment variable named by apiKeyEnv.
   Optional: "contextFile": false, the same as --no-context-file.
+  Optional: "maxRunTokens", the most input and output tokens one run may use before it
+  stops (default: 30000000, maximum: 100000000). The last model call can go over it.
   To use your ChatGPT plan instead of an API key, run sift login and set:
   { "provider": "chatgpt", "model": "<model>" }
 
@@ -57,6 +59,7 @@ Exit codes:
   1  error                   4  output token limit reached
   2  usage or config error   5  context window exceeded
   6  task completed but event logging failed
+  7  run token limit reached
   130, 143, 129  interrupted by SIGINT, SIGTERM or SIGHUP
 `;
 

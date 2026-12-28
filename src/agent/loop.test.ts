@@ -487,6 +487,44 @@ describe("runAgent: termination", () => {
     expect(turns).toEqual(Array.from({ length: MAX_TURNS }, (_, i) => i + 1));
   });
 
+  test("the token limit stops the run before the next call, counting cached input and answering every call", async () => {
+    const script: Script = (i) => ({
+      reply: calls(toolCall(`c${i}`, "echo", { v: "x" })),
+      usage: usage(90, 10, 80),
+    });
+    const at = async (maxRunTokens: number) => {
+      const provider = new ScriptedProvider(script);
+      const result = await runAgent({
+        provider,
+        registry,
+        ctx,
+        messages: START,
+        emit: () => {},
+        maxRunTokens,
+      });
+      expect(result.kind).toBe("token_limit");
+      expectOneResultPerCall(result.messages);
+      return provider.requests.length;
+    };
+    expect(await at(200)).toBe(2);
+    expect(await at(201)).toBe(3);
+  });
+
+  test("calls without usage never reach the token limit, so the turn limit stops the run", async () => {
+    const provider = new ScriptedProvider((i) => ({
+      reply: calls(toolCall(`c${i}`, "echo", { v: "x" })),
+    }));
+    const result = await runAgent({
+      provider,
+      registry,
+      ctx,
+      messages: START,
+      emit: () => {},
+      maxRunTokens: 1,
+    });
+    expect(result.kind).toBe("turn_limit");
+  });
+
   test("the run stops as done on the last allowed turn when that reply has no calls", async () => {
     const { result, provider } = await run((i) =>
       i === MAX_TURNS - 1

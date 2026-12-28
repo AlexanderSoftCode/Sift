@@ -178,7 +178,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<number> 
 
     try {
       const result = await session.submit(prompt, turn.onEvent);
-      const end = describeTurnEnd(result, clean, session.maxTurns);
+      const end = describeTurnEnd(result, clean, session);
       if (end) notice(end.tone, end.text);
       else if (transcript.length === firstItem) notice("info", "(done)");
     } catch (err) {

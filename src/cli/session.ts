@@ -1,5 +1,5 @@
 import type { AgentEvent, RunEnd } from "../agent/events";
-import { MAX_TURNS, runAgent } from "../agent/loop";
+import { DEFAULT_MAX_RUN_TOKENS, MAX_TURNS, runAgent } from "../agent/loop";
 import type { Message, Provider, Usage } from "../provider/types";
 import { addUsage, ZERO_USAGE } from "../provider/types";
 import { ReadTracker } from "../tools/read_tracker";
@@ -18,10 +18,12 @@ interface SessionOptions {
   readonly initial: Selection;
   readonly contextFile?: ContextFile;
   readonly date: string;
+  readonly maxRunTokens?: number;
 }
 
 export class Session {
   readonly maxTurns = MAX_TURNS;
+  readonly maxRunTokens: number;
   private readonly reads = new ReadTracker();
   private messages: readonly Message[] = [];
   private controller: AbortController | undefined;
@@ -32,6 +34,7 @@ export class Session {
 
   constructor(private readonly opts: SessionOptions) {
     this.current = opts.initial;
+    this.maxRunTokens = opts.maxRunTokens ?? DEFAULT_MAX_RUN_TOKENS;
     this.provider = opts.providers.create(this.current);
   }
 
@@ -119,6 +122,7 @@ export class Session {
         ctx: { ws: this.opts.workspace, reads: this.reads },
         messages: [...this.messages, ...messages],
         signal: controller.signal,
+        maxRunTokens: this.maxRunTokens,
         emit: (event) => {
           this.opts.recorder?.record(event);
           if (event.type === "turn_end" && event.agentId === "0") {
