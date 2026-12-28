@@ -246,10 +246,12 @@ describe("runCli: exit codes and end lines", () => {
     expect(r.stderr).toBe("sift: error: the provider's content filter stopped the reply\n");
   });
 
-  test("a turn limit exits 3", async () => {
+  test("the configured turn limit exits 3", async () => {
+    await writeConfig({ maxTurns: 2 });
     const r = await run(() => ({ reply: calls(toolCall("c", "glob", { pattern: "*.nope" })) }));
     expect(r.code).toBe(3);
-    expect(r.stderr).toEndWith("sift: stopped: turn limit reached (50 turns)\n");
+    expect(r.stderr).toEndWith("sift: stopped: turn limit reached (2 turns)\n");
+    expect(r.provider?.requests).toHaveLength(2);
   });
 
   test("the configured run token limit exits 7", async () => {
@@ -612,33 +614,37 @@ describe("event log", () => {
     expect(records.map((r) => r.seq)).toEqual(records.map((_, i) => i + 1));
   });
 
-  test("each interactive prompt gets its own token limit, shown to the user and logged", async () => {
-    await writeConfig({ maxRunTokens: 1500 });
-    const result = await cli(
-      ["--config", configFile],
-      (i) => ({
-        reply: calls(toolCall(`c${i}`, "glob", { pattern: "*.nope" })),
-        usage: callUsage({ inputTokens: 900, outputTokens: 100 }),
-      }),
-      {
-        stdinIsTTY: true,
-        runInteractive: async ({ session }) => {
-          for (const prompt of ["one", "two"]) {
-            const end = await session.submit(prompt);
-            expect(describeTurnEnd(end, (s) => s, session)?.text).toBe(
-              "Stopped: run token limit reached (1,500 tokens).",
-            );
-          }
-          return 0;
+  test.each([
+    [{ maxTurns: 2 }, "turn_limit", "Stopped: turn limit reached (2 turns)."],
+    [{ maxRunTokens: 1500 }, "token_limit", "Stopped: run token limit reached (1,500 tokens)."],
+  ] as const)(
+    "each interactive prompt gets its own limit, shown and logged: %j",
+    async (limit, kind, message) => {
+      await writeConfig(limit);
+      const result = await cli(
+        ["--config", configFile],
+        (i) => ({
+          reply: calls(toolCall(`c${i}`, "glob", { pattern: "*.nope" })),
+          usage: callUsage({ inputTokens: 900, outputTokens: 100 }),
+        }),
+        {
+          stdinIsTTY: true,
+          runInteractive: async ({ session }) => {
+            for (const prompt of ["one", "two"]) {
+              const end = await session.submit(prompt);
+              expect(describeTurnEnd(end, (s) => s, session)?.text).toBe(message);
+            }
+            return 0;
+          },
         },
-      },
-    );
-    expect(result.provider?.requests).toHaveLength(4);
-    const ends = parseLog(await onlyLog()).flatMap((r) =>
-      r.type === "agent_end" ? [r.data.kind] : [],
-    );
-    expect(ends).toEqual(["token_limit", "token_limit"]);
-  });
+      );
+      expect(result.provider?.requests).toHaveLength(4);
+      const ends = parseLog(await onlyLog()).flatMap((r) =>
+        r.type === "agent_end" ? [r.data.kind] : [],
+      );
+      expect(ends).toEqual([kind, kind]);
+    },
+  );
 
   test("tool output is redacted on disk without changing the model's history", async () => {
     await writeFile(path.join(root, "key.txt"), KEY);

@@ -49,6 +49,8 @@ Config file (JSON):
   ${API_EXAMPLE}
   The API key is read from the environment variable named by apiKeyEnv.
   Optional: "contextFile": false, the same as --no-context-file.
+  Optional: "maxTurns", the most model calls one run may make (default: 200,
+  maximum: 1000).
   Optional: "maxRunTokens", the most input and output tokens one run may use before it
   stops (default: 30000000, maximum: 100000000). The last model call can go over it.
   To use your ChatGPT plan instead of an API key, run sift login and set:
