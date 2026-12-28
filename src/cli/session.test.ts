@@ -2,7 +2,6 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { MAX_TURNS } from "../agent/loop";
 import { calls, ScriptedProvider, text, toolCall } from "../provider/scripted";
 import type { Message } from "../provider/types";
 import { callUsage } from "../provider/types";
@@ -211,11 +210,6 @@ test("a throwing event handler releases the session and leaves the first prompt 
   expect(session.busy).toBe(false);
   expect((await session.submit("retry")).kind).toBe("done");
   expect(provider.requests[0]?.messages).toEqual(firstMessages("retry"));
-});
-
-test("the turn limit shown to the user matches the agent loop", () => {
-  const session = start(() => new ScriptedProvider([]));
-  expect(session.maxTurns).toBe(MAX_TURNS);
 });
 
 test("selection is session-local and provider changes preserve every prior input and tool definition", async () => {

@@ -1,5 +1,5 @@
 import type { RunEnd, RunResult } from "../agent/events";
-import { MAX_TURNS, runAgent } from "../agent/loop";
+import { runAgent } from "../agent/loop";
 import { AuthClient } from "../auth/client";
 import { AuthError } from "../auth/errors";
 import { login, logout } from "../auth/oauth";
@@ -14,7 +14,7 @@ import { Workspace } from "../tools/workspace";
 import { runsDir } from "../trace/paths";
 import { createRecorder } from "../trace/recorder";
 import { type CommonOptions, HELP, parseCliArgs, UsageError } from "./args";
-import { ConfigError, defaultConfigPath, loadConfig } from "./config";
+import { type Config, ConfigError, defaultConfigPath, loadConfig } from "./config";
 import { buildContextMessage, loadContextFile, localDate } from "./context";
 import { Defaults } from "./defaults";
 import { type CancelSignal, EXIT, exitCodeFor, SIGNAL_NUMBERS, type SignalSource } from "./exit";
@@ -100,6 +100,7 @@ export async function runCli(opts: CliOptions): Promise<number> {
           initial: common.initial,
           ...(common.contextFile ? { contextFile: common.contextFile } : {}),
           date: common.date,
+          ...common.limits,
         }),
         out,
         stdout: opts.stdout,
@@ -179,6 +180,7 @@ export async function runCli(opts: CliOptions): Promise<number> {
           renderer.emit(event);
         },
         signal: controller.signal,
+        ...common.limits,
       });
     } catch (err) {
       out.info(`sift: internal error: ${errorMessage(err)}`);
@@ -188,7 +190,7 @@ export async function runCli(opts: CliOptions): Promise<number> {
     }
 
     let code = exitCodeFor(result, received);
-    const endLine = describeEnd(result);
+    const endLine = describeEnd(result, common.limits);
     if (endLine) out.info(endLine);
     if (result.kind !== "cancelled" && renderer.reply?.trim()) {
       const writeError = await out.reply(renderer.reply);
@@ -279,7 +281,19 @@ async function prepareCommon(
     scrub: (text) => out.scrubLog(text),
     warn: (message) => out.warn(message),
   });
-  return { ws, contextFile, date, initial, providers, registry, warnings, defaults, recorder };
+  const limits = { maxTurns: config.maxTurns, maxRunTokens: config.maxRunTokens };
+  return {
+    ws,
+    contextFile,
+    date,
+    initial,
+    providers,
+    registry,
+    warnings,
+    defaults,
+    recorder,
+    limits,
+  };
 }
 
 async function reportLoginProvider(file: string, out: Output): Promise<void> {
@@ -355,14 +369,19 @@ async function runAuthCommand(
   }
 }
 
-function describeEnd(end: RunEnd): string | undefined {
+function describeEnd(
+  end: RunEnd,
+  limits: Pick<Config, "maxTurns" | "maxRunTokens">,
+): string | undefined {
   switch (end.kind) {
     case "done":
       return undefined;
     case "cancelled":
       return "sift: cancelled";
     case "turn_limit":
-      return `sift: stopped: turn limit reached (${MAX_TURNS} turns)`;
+      return `sift: stopped: turn limit reached (${limits.maxTurns} turns)`;
+    case "token_limit":
+      return `sift: stopped: run token limit reached (${limits.maxRunTokens.toLocaleString("en-US")} tokens)`;
     case "output_limit":
       return "sift: stopped: the reply reached the model's output token limit";
     case "context_limit":

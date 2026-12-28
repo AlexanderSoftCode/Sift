@@ -7,7 +7,7 @@ import path from "node:path";
 import { APIError } from "../provider/errors";
 import { calls, type Script, ScriptedProvider, text, toolCall } from "../provider/scripted";
 import type { Provider } from "../provider/types";
-import { UNKNOWN_USAGE } from "../provider/types";
+import { callUsage, UNKNOWN_USAGE } from "../provider/types";
 import { RipgrepNotFoundError, resolveRipgrep } from "../tools/ripgrep";
 import { LogRecord } from "../trace/schema";
 import { ONE_SHOT_NOTICE } from "./context";
@@ -15,6 +15,7 @@ import { Defaults } from "./defaults";
 import type { CancelSignal, SignalSource } from "./exit";
 import { SYSTEM_PROMPT } from "./prompt";
 import { type CliOptions, type ProviderSettings, runCli } from "./run";
+import { describeTurnEnd } from "./tui/turn";
 import { MemoryStream } from "./test_streams";
 import type { InteractiveOptions } from "./tui/interactive";
 import { TestScreen } from "./tui/test_screen";
@@ -245,10 +246,23 @@ describe("runCli: exit codes and end lines", () => {
     expect(r.stderr).toBe("sift: error: the provider's content filter stopped the reply\n");
   });
 
-  test("a turn limit exits 3", async () => {
+  test("the configured turn limit exits 3", async () => {
+    await writeConfig({ maxTurns: 2 });
     const r = await run(() => ({ reply: calls(toolCall("c", "glob", { pattern: "*.nope" })) }));
     expect(r.code).toBe(3);
-    expect(r.stderr).toEndWith("sift: stopped: turn limit reached (50 turns)\n");
+    expect(r.stderr).toEndWith("sift: stopped: turn limit reached (2 turns)\n");
+    expect(r.provider?.requests).toHaveLength(2);
+  });
+
+  test("the configured run token limit exits 7", async () => {
+    await writeConfig({ maxRunTokens: 1500 });
+    const r = await run(() => ({
+      reply: calls(toolCall("c", "glob", { pattern: "*.nope" })),
+      usage: callUsage({ inputTokens: 900, outputTokens: 100 }),
+    }));
+    expect(r.code).toBe(7);
+    expect(r.provider?.requests).toHaveLength(2);
+    expect(r.stderr).toEndWith("sift: stopped: run token limit reached (1,500 tokens)\n");
   });
 
   test("an output limit exits 4 and prints the cut-off reply", async () => {
@@ -599,6 +613,38 @@ describe("event log", () => {
     ).toEqual(["first", "second"]);
     expect(records.map((r) => r.seq)).toEqual(records.map((_, i) => i + 1));
   });
+
+  test.each([
+    [{ maxTurns: 2 }, "turn_limit", "Stopped: turn limit reached (2 turns)."],
+    [{ maxRunTokens: 1500 }, "token_limit", "Stopped: run token limit reached (1,500 tokens)."],
+  ] as const)(
+    "each interactive prompt gets its own limit, shown and logged: %j",
+    async (limit, kind, message) => {
+      await writeConfig(limit);
+      const result = await cli(
+        ["--config", configFile],
+        (i) => ({
+          reply: calls(toolCall(`c${i}`, "glob", { pattern: "*.nope" })),
+          usage: callUsage({ inputTokens: 900, outputTokens: 100 }),
+        }),
+        {
+          stdinIsTTY: true,
+          runInteractive: async ({ session }) => {
+            for (const prompt of ["one", "two"]) {
+              const end = await session.submit(prompt);
+              expect(describeTurnEnd(end, (s) => s, session)?.text).toBe(message);
+            }
+            return 0;
+          },
+        },
+      );
+      expect(result.provider?.requests).toHaveLength(4);
+      const ends = parseLog(await onlyLog()).flatMap((r) =>
+        r.type === "agent_end" ? [r.data.kind] : [],
+      );
+      expect(ends).toEqual([kind, kind]);
+    },
+  );
 
   test("tool output is redacted on disk without changing the model's history", async () => {
     await writeFile(path.join(root, "key.txt"), KEY);

@@ -101,7 +101,7 @@ export function createTurnView(
 export function describeTurnEnd(
   end: RunEnd,
   clean: (s: string) => string,
-  maxTurns: number,
+  limits: { readonly maxTurns: number; readonly maxRunTokens: number },
 ): { tone: Tone; text: string } | undefined {
   const message = (cause: unknown) => clean(cause instanceof Error ? cause.message : String(cause));
   switch (end.kind) {
@@ -110,7 +110,12 @@ export function describeTurnEnd(
     case "cancelled":
       return { tone: "warn", text: "Interrupted." };
     case "turn_limit":
-      return { tone: "warn", text: `Stopped: turn limit reached (${maxTurns} turns).` };
+      return { tone: "warn", text: `Stopped: turn limit reached (${limits.maxTurns} turns).` };
+    case "token_limit":
+      return {
+        tone: "warn",
+        text: `Stopped: run token limit reached (${limits.maxRunTokens.toLocaleString("en-US")} tokens).`,
+      };
     case "output_limit":
       return { tone: "warn", text: "Stopped: reply reached output token limit." };
     case "context_limit":

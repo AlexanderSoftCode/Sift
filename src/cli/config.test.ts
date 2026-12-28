@@ -32,7 +32,10 @@ describe("defaultConfigPath", () => {
 
 describe("parseConfig", () => {
   test("a valid config, contextFile defaulting to true, no warnings", () => {
-    expect(parse(VALID)).toEqual({ config: { ...VALID, contextFile: true }, warnings: [] });
+    expect(parse(VALID)).toEqual({
+      config: { ...VALID, contextFile: true, maxTurns: 200, maxRunTokens: 30_000_000 },
+      warnings: [],
+    });
   });
 
   test("trims surrounding whitespace on baseUrl, model and apiKeyEnv", () => {
@@ -44,7 +47,22 @@ describe("parseConfig", () => {
         }),
         model: " m ",
       }),
-    ).toEqual({ config: { ...VALID, contextFile: true }, warnings: [] });
+    ).toEqual({
+      config: { ...VALID, contextFile: true, maxTurns: 200, maxRunTokens: 30_000_000 },
+      warnings: [],
+    });
+  });
+
+  test.each([
+    ["maxTurns", 1000],
+    ["maxRunTokens", 100_000_000],
+  ] as const)("%s accepts whole numbers from 1 to %d", (name, max) => {
+    for (const value of [1, max])
+      expect(parse({ ...VALID, [name]: value }).config[name]).toBe(value);
+    for (const value of [0, -5, 1.5, Number.NaN, Number.POSITIVE_INFINITY, max + 1, "5", null])
+      expect(() => parse({ ...VALID, [name]: value })).toThrow(
+        `${FILE}: ${name} must be a whole number from 1 to ${max}`,
+      );
   });
 
   test("contextFile false is kept", () => {

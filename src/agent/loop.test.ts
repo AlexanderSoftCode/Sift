@@ -20,7 +20,7 @@ import {
   filteredResult,
   INTERRUPTED,
   internalErrorResult,
-  MAX_TURNS,
+  DEFAULT_MAX_TURNS,
   NOT_RUN,
   type RunOptions,
   runAgent,
@@ -473,28 +473,68 @@ describe("runAgent: termination", () => {
     expect(result.messages).toEqual([SYSTEM, USER]);
   });
 
-  test(`the run stops with turn_limit after ${MAX_TURNS} model calls, with the last calls answered`, async () => {
-    expect(MAX_TURNS).toBe(50);
+  test(`the run stops with turn_limit after ${DEFAULT_MAX_TURNS} model calls, with the last calls answered`, async () => {
+    expect(DEFAULT_MAX_TURNS).toBe(200);
     const { result, events, provider } = await run((i) => ({
       reply: calls(toolCall(`c${i}`, "echo", { v: String(i) })),
     }));
     expect(result.kind).toBe("turn_limit");
-    expect(provider.requests.length).toBe(MAX_TURNS);
-    expect(result.messages.length).toBe(2 + MAX_TURNS * 2);
-    expect(result.messages.at(-1)).toEqual(toolMsg(`c${MAX_TURNS - 1}`, `echo:${MAX_TURNS - 1}`));
+    expect(provider.requests.length).toBe(DEFAULT_MAX_TURNS);
+    expect(result.messages.length).toBe(2 + DEFAULT_MAX_TURNS * 2);
+    expect(result.messages.at(-1)).toEqual(
+      toolMsg(`c${DEFAULT_MAX_TURNS - 1}`, `echo:${DEFAULT_MAX_TURNS - 1}`),
+    );
     expectOneResultPerCall(result.messages);
     const turns = events.flatMap((e) => (e.type === "turn_start" ? [e.turn] : []));
-    expect(turns).toEqual(Array.from({ length: MAX_TURNS }, (_, i) => i + 1));
+    expect(turns).toEqual(Array.from({ length: DEFAULT_MAX_TURNS }, (_, i) => i + 1));
+  });
+
+  test("the token limit stops the run before the next call, counting cached input and answering every call", async () => {
+    const script: Script = (i) => ({
+      reply: calls(toolCall(`c${i}`, "echo", { v: "x" })),
+      usage: usage(90, 10, 80),
+    });
+    const at = async (maxRunTokens: number) => {
+      const provider = new ScriptedProvider(script);
+      const result = await runAgent({
+        provider,
+        registry,
+        ctx,
+        messages: START,
+        emit: () => {},
+        maxRunTokens,
+      });
+      expect(result.kind).toBe("token_limit");
+      expectOneResultPerCall(result.messages);
+      return provider.requests.length;
+    };
+    expect(await at(200)).toBe(2);
+    expect(await at(201)).toBe(3);
+  });
+
+  test("calls without usage never reach the token limit, so the turn limit stops the run", async () => {
+    const provider = new ScriptedProvider((i) => ({
+      reply: calls(toolCall(`c${i}`, "echo", { v: "x" })),
+    }));
+    const result = await runAgent({
+      provider,
+      registry,
+      ctx,
+      messages: START,
+      emit: () => {},
+      maxRunTokens: 1,
+    });
+    expect(result.kind).toBe("turn_limit");
   });
 
   test("the run stops as done on the last allowed turn when that reply has no calls", async () => {
     const { result, provider } = await run((i) =>
-      i === MAX_TURNS - 1
+      i === DEFAULT_MAX_TURNS - 1
         ? { reply: text("finished just in time") }
         : { reply: calls(toolCall(`c${i}`, "echo", { v: "x" })) },
     );
     expect(result.kind).toBe("done");
-    expect(provider.requests.length).toBe(MAX_TURNS);
+    expect(provider.requests.length).toBe(DEFAULT_MAX_TURNS);
   });
 });
 
@@ -1244,6 +1284,70 @@ describe("runAgent: events and ids", () => {
     expect(end).toMatchObject({ turn: 1, usage: UNKNOWN_USAGE });
   });
 
+  const lost = new APIError("network", "connection lost");
+  const seven = callUsage({ inputTokens: 7 });
+  const dropped: ProviderEvent = {
+    type: "attempt_end",
+    attempt: 1,
+    durationMs: 1,
+    error: lost,
+    usage: { ...seven, calls: 0 },
+  };
+  const silent: ProviderEvent = { type: "attempt_end", attempt: 2, durationMs: 1, error: lost };
+  const succeeded: ProviderEvent = { type: "attempt_end", attempt: 2, durationMs: 1 };
+  const reply = (usage: Usage): ProviderEvent => ({
+    type: "done",
+    message: text("ok"),
+    finishReason: "stop",
+    usage,
+  });
+  const partial: Usage = {
+    ...seven,
+    unknownCalls: 1,
+    reported: { ...seven.reported, inputTokens: "partial" },
+  };
+  test.each<[string, ProviderEvent[], RunResult["kind"], Usage]>([
+    ["the retry succeeds", [dropped, reply(UNKNOWN_USAGE), succeeded], "done", partial],
+    ["the retry is cancelled", [dropped, silent], "cancelled", partial],
+    [
+      "a cancel discards the retry's reply",
+      [dropped, reply(UNKNOWN_USAGE), succeeded],
+      "cancelled",
+      partial,
+    ],
+    ["the retry fails", [dropped, silent], "error", partial],
+    ["no retry was sent", [dropped], "cancelled", seven],
+    [
+      "only the first attempt was silent",
+      [{ ...silent, attempt: 1 }, reply(seven), succeeded],
+      "done",
+      seven,
+    ],
+  ])("usage is partial only when the last attempt is silent: %s", async (_, stream, kind, want) => {
+    const controller = new AbortController();
+    const events: AgentEvent[] = [];
+    const provider: Provider = {
+      async *stream() {
+        yield* stream;
+        if (kind !== "done") throw lost;
+      },
+    };
+    const result = await runAgent({
+      provider,
+      registry,
+      ctx,
+      messages: START,
+      signal: controller.signal,
+      emit: (e) => {
+        events.push(e);
+        if (kind === "cancelled" && e.type === "attempt_end") controller.abort();
+      },
+    });
+    expect(result.kind).toBe(kind);
+    expect(result.usage).toEqual(want);
+    expect(events.find((e) => e.type === "turn_end")?.usage).toEqual(want);
+  });
+
   test("agent_end carries the same result runAgent returns", async () => {
     const { result, events } = await run([{ reply: text("ok") }]);
     const end = events.at(-1);
@@ -1387,9 +1491,9 @@ describe("runAgent: tool event order", () => {
     expect(toolTrace(events)).toEqual(["start c1", "end c1", "start c2", "end c2"]);
   });
 
-  test(`a cancel during turn ${MAX_TURNS}'s tools ends the run as cancelled, not turn_limit`, async () => {
+  test(`a cancel during turn ${DEFAULT_MAX_TURNS}'s tools ends the run as cancelled, not turn_limit`, async () => {
     const controller = new AbortController();
-    const last = MAX_TURNS - 1;
+    const last = DEFAULT_MAX_TURNS - 1;
     const pending = run(
       (i) => ({
         reply: calls(toolCall(`c${i}`, i === last ? "wait_abort" : "echo", { v: `${i}` })),
@@ -1400,7 +1504,7 @@ describe("runAgent: tool event order", () => {
     controller.abort();
     const { result, provider } = await pending;
     expect(result.kind).toBe("cancelled");
-    expect(provider.requests.length).toBe(MAX_TURNS);
+    expect(provider.requests.length).toBe(DEFAULT_MAX_TURNS);
     expect(result.messages.at(-1)).toEqual(toolMsg(`c${last}`, INTERRUPTED));
   });
 });

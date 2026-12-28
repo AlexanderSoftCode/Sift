@@ -100,6 +100,8 @@ describe("parseCliArgs", () => {
       "3  turn",
       "4  output",
       "5  context",
+      "6  task",
+      "7  run token",
       "130, 143, 129",
     ]) {
       expect(HELP).toContain(code);

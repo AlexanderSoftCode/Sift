@@ -141,12 +141,29 @@ describe("arguments", () => {
 describe("config", () => {
   test("chatgpt needs only a model", () => {
     expect(parseConfig({ provider: "chatgpt", model: "gpt-test" }, FILE)).toEqual({
-      config: { provider: "chatgpt", model: "gpt-test", providers: {}, contextFile: true },
+      config: {
+        provider: "chatgpt",
+        model: "gpt-test",
+        providers: {},
+        contextFile: true,
+        maxTurns: 200,
+        maxRunTokens: 30_000_000,
+      },
       warnings: [],
     });
     expect(
-      parseConfig({ provider: "chatgpt", model: "m", contextFile: false }, FILE).config,
-    ).toEqual({ provider: "chatgpt", providers: {}, model: "m", contextFile: false });
+      parseConfig(
+        { provider: "chatgpt", model: "m", contextFile: false, maxTurns: 10, maxRunTokens: 1000 },
+        FILE,
+      ).config,
+    ).toEqual({
+      provider: "chatgpt",
+      providers: {},
+      model: "m",
+      contextFile: false,
+      maxTurns: 10,
+      maxRunTokens: 1000,
+    });
   });
 
   test("baseUrl and apiKeyEnv are ignored with a warning", () => {
@@ -524,6 +541,8 @@ test("availability and discovery leave the plan notice for the first activation"
       provider: "example",
       model: "m",
       contextFile: true,
+      maxTurns: 10,
+      maxRunTokens: 1000,
       providers: { example: entry, missing: { ...entry, apiKeyEnv: "OTHER_KEY" } },
     },
     {
@@ -571,6 +590,8 @@ test("an inaccessible auth path only disables ChatGPT", () => {
       provider: "example",
       model: "m",
       contextFile: true,
+      maxTurns: 10,
+      maxRunTokens: 1000,
       providers: { example: { apiKeyEnv: "K", baseUrl: "https://example.test" } },
     },
     {

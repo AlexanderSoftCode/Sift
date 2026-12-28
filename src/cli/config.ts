@@ -1,9 +1,19 @@
 import os from "node:os";
 import path from "node:path";
+import { DEFAULT_MAX_RUN_TOKENS, DEFAULT_MAX_TURNS } from "../agent/loop";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const KNOWN_FIELDS = new Set(["provider", "providers", "model", "contextFile"]);
+const KNOWN_FIELDS = new Set([
+  "provider",
+  "providers",
+  "model",
+  "contextFile",
+  "maxTurns",
+  "maxRunTokens",
+]);
+const MAX_TURNS_CAP = 1000;
+const MAX_RUN_TOKENS_CAP = 100_000_000;
 
 export class ConfigError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -21,6 +31,8 @@ export interface Config {
   readonly model: string;
   readonly providers: Readonly<Record<string, ProviderConfig>>;
   readonly contextFile: boolean;
+  readonly maxTurns: number;
+  readonly maxRunTokens: number;
 }
 export const API_EXAMPLE =
   '{ "provider": "openai", "model": "<model>", "providers": { "openai": { "baseUrl": "https://api.openai.com/v1", "apiKeyEnv": "OPENAI_API_KEY" } } }';
@@ -105,6 +117,14 @@ export function parseConfig(raw: unknown, file: string): LoadedConfig {
       providers,
       model: requiredString(fields, "model", file),
       contextFile: contextFileField(fields, file),
+      maxTurns: limitField(fields, "maxTurns", DEFAULT_MAX_TURNS, MAX_TURNS_CAP, file),
+      maxRunTokens: limitField(
+        fields,
+        "maxRunTokens",
+        DEFAULT_MAX_RUN_TOKENS,
+        MAX_RUN_TOKENS_CAP,
+        file,
+      ),
     },
     warnings,
   };
@@ -119,6 +139,20 @@ function contextFileField(fields: Record<string, unknown>, file: string): boolea
     throw new ConfigError(`${file}: contextFile must be true or false`);
   }
   return contextFile;
+}
+
+function limitField(
+  fields: Record<string, unknown>,
+  name: "maxTurns" | "maxRunTokens",
+  fallback: number,
+  max: number,
+  file: string,
+): number {
+  const { [name]: value = fallback } = fields;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > max) {
+    throw new ConfigError(`${file}: ${name} must be a whole number from 1 to ${max}`);
+  }
+  return value;
 }
 
 function requiredString(fields: Record<string, unknown>, name: string, file: string): string {

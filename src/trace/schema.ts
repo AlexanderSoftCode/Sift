@@ -104,7 +104,15 @@ export const LogRecord = z.discriminatedUnion("type", [
   record(
     "agent_end",
     z.object({
-      kind: z.enum(["done", "cancelled", "error", "turn_limit", "output_limit", "context_limit"]),
+      kind: z.enum([
+        "done",
+        "cancelled",
+        "error",
+        "turn_limit",
+        "token_limit",
+        "output_limit",
+        "context_limit",
+      ]),
       reason: z.enum(["provider", "empty_reply", "tool_crash", "content_filter"]).optional(),
       cause: cause.optional(),
       usage,

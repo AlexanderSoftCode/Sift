@@ -12,7 +12,8 @@ import type { FileChange, ToolContext, ToolRegistry } from "../tools/registry";
 import type { AgentEvent, AgentEventBody, RunEnd, RunResult, ToolEndError } from "./events";
 import { FifoRwLock } from "./rwlock";
 
-export const MAX_TURNS = 50;
+export const DEFAULT_MAX_TURNS = 200;
+export const DEFAULT_MAX_RUN_TOKENS = 30_000_000;
 
 export const NOT_RUN = "[cancelled: not run]";
 export const INTERRUPTED = "[cancelled: interrupted while running]";
@@ -40,6 +41,14 @@ export interface RunOptions {
   readonly signal?: AbortSignal;
   readonly agentId?: string;
   readonly parentId?: string;
+  /** The most model calls the run may make. */
+  readonly maxTurns?: number;
+  /**
+   * Stops the run before a model call once its input (cached included) plus output reaches this.
+   * A call's size is known only afterwards, so the last call can overshoot. Calls that report no
+   * usage add nothing; the turn limit bounds those.
+   */
+  readonly maxRunTokens?: number;
 }
 
 interface CallOutcome {
@@ -55,6 +64,7 @@ interface BatchOutcome {
 
 export async function runAgent(opts: RunOptions): Promise<RunResult> {
   const { provider, registry } = opts;
+  const { maxTurns = DEFAULT_MAX_TURNS, maxRunTokens = DEFAULT_MAX_RUN_TOKENS } = opts;
   const signal = opts.signal ?? new AbortController().signal;
   const ctx: ToolContext = { ...opts.ctx, signal };
   const agentId = opts.agentId ?? "0";
@@ -78,11 +88,16 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
 
   for (let turn = 1; ; turn++) {
     if (signal.aborted) return finish({ kind: "cancelled" });
-    if (turn > MAX_TURNS) return finish({ kind: "turn_limit" });
+    if (turn > maxTurns) return finish({ kind: "turn_limit" });
+    if (usage.inputTokens + usage.outputTokens >= maxRunTokens) {
+      return finish({ kind: "token_limit" });
+    }
 
     emit({ type: "turn_start", turn });
     let turnUsage = ZERO_USAGE;
+    let lastReportMissing = false;
     function countReport(report: Usage | undefined) {
+      lastReportMissing = !report || report.unknownCalls > 0;
       if (!report || report.unknownCalls) return;
       // Reports share the one logical call started by this turn.
       turnUsage = turnUsage.unknownCalls
@@ -90,6 +105,9 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
         : addUsage(turnUsage, { ...report, calls: 0 });
     }
     const endTurn = () => {
+      if (lastReportMissing && !turnUsage.unknownCalls) {
+        turnUsage = { ...addUsage(turnUsage, UNKNOWN_USAGE), calls: 1 };
+      }
       usage = addUsage(usage, turnUsage);
       emit({ type: "turn_end", turn, usage: turnUsage });
     };
@@ -116,15 +134,16 @@ export async function runAgent(opts: RunOptions): Promise<RunResult> {
     try {
       const req = { messages: [...messages], tools: registry.definitions };
       for await (const event of provider.stream(req, signal)) {
+        // A successful attempt's usage is on `done`.
+        if (event.type === "attempt_end" && event.error) countReport(event.usage);
         if (event.type === "attempt_end") {
-          countReport(event.usage);
           forward(!event.usage && discardedUsage ? { ...event, usage: discardedUsage } : event);
           continue;
         }
         // A completed request can race cancellation. Its reply won't get a message_end.
-        if (signal.aborted && event.type === "done" && !event.usage.unknownCalls) {
+        if (signal.aborted && event.type === "done") {
           countReport(event.usage);
-          discardedUsage = { ...event.usage, calls: 0 };
+          discardedUsage = event.usage.unknownCalls ? undefined : { ...event.usage, calls: 0 };
         }
         // Drain buffered output so the cancelled request can still report its attempt.
         if (signal.aborted) continue;
