@@ -171,7 +171,7 @@ function createChatCompletionsParser(): SSEParser {
     },
     push(data: string): ProviderEvent[] | "stop" {
       if (data === "[DONE]") return "stop";
-      const delta = assembler.pushDelta(parseChunk(data));
+      const delta = assembler.pushDelta(parseJSON(data));
       const events: ProviderEvent[] = [];
       if (delta.reasoning !== undefined) {
         events.push({ type: "reasoning_delta", text: delta.reasoning });
@@ -317,17 +317,15 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function parseChunk(data: string): unknown {
-  let json: unknown;
+export function parseJSON(data: string): unknown {
   try {
-    json = JSON.parse(data);
+    return JSON.parse(data);
   } catch (err) {
     throw new APIError("server", "invalid model stream: a chunk was not valid JSON", {
       code: "invalid_stream",
       cause: err,
     });
   }
-  return json;
 }
 
 function toAPIError(caught: unknown, signal: AbortSignal): APIError {

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { APIError } from "./errors";
 import {
   type OpenAICompatOptions,
+  parseJSON,
   replayOrigin,
   resolveTransport,
   type SSEParser,
@@ -370,17 +371,6 @@ function createResponsesParser(): SSEParser {
 
 function sortedValues<T>(map: Map<number, T>): T[] {
   return [...map.entries()].sort((a, b) => a[0] - b[0]).map(([, value]) => value);
-}
-
-function parseJSON(data: string): unknown {
-  try {
-    return JSON.parse(data);
-  } catch (err) {
-    throw new APIError("server", "invalid model stream: a chunk was not valid JSON", {
-      code: "invalid_stream",
-      cause: err,
-    });
-  }
 }
 
 function parseEvent<T>(type: string, schema: z.ZodType<T>, raw: unknown): T {
