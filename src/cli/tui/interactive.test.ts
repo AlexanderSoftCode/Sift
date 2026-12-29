@@ -1,8 +1,6 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { realpathSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { LocalExecutor } from "../../exec/local";
@@ -13,6 +11,7 @@ import { createTools } from "../../tools/index";
 import { createRegistry, defineTool, type ToolRegistry } from "../../tools/registry";
 import { resolveRipgrep } from "../../tools/ripgrep";
 import { Workspace } from "../../tools/workspace";
+import { tempDirs } from "../../test_dir";
 import type { ContextFile } from "../context";
 import { Defaults } from "../defaults";
 import { Output } from "../output";
@@ -25,6 +24,8 @@ import { TestScreen } from "./test_screen";
 const MODEL = "test-model";
 const TOKEN = /w\d{4}/g;
 const HAS_TOKEN = /w\d{4}/;
+
+const tempDir = tempDirs("sift-tui-");
 
 class FakeStdin implements InteractiveInput {
   readonly isTTY = true;
@@ -91,6 +92,8 @@ class PacedProvider implements Provider {
 }
 
 interface SessionOptions {
+  /** Holds config.json, and is the workspace unless one is given */
+  readonly dir: string;
   defaults?: Defaults;
   source?: InteractiveOptions["source"];
   readonly cols: number;
@@ -133,10 +136,10 @@ function startSession(opts: SessionOptions) {
   const done = runInteractive({
     defaults:
       opts.defaults ??
-      new Defaults(path.join(dir, "config.json"), { provider: "test", model: MODEL }),
+      new Defaults(path.join(opts.dir, "config.json"), { provider: "test", model: MODEL }),
     source: opts.source,
     session: new Session({
-      workspace: new Workspace(opts.workspace ?? dir),
+      workspace: new Workspace(opts.workspace ?? opts.dir),
       registry: opts.registry ?? createRegistry([]),
       providers: {
         create: ({ model }) => opts.createProvider?.(model) ?? opts.provider,
@@ -157,6 +160,7 @@ function startSession(opts: SessionOptions) {
   });
 
   return {
+    dir: opts.dir,
     screen,
     stdin,
     raw,
@@ -235,7 +239,12 @@ function expectWordsNeverVanish(frames: readonly string[][]): void {
 }
 
 /** The finished reply appears exactly as a fresh render at this width, as consecutive rows. */
-function expectRenderedReply(all: readonly string[], markdown: string, cols: number): void {
+function expectRenderedReply(
+  dir: string,
+  all: readonly string[],
+  markdown: string,
+  cols: number,
+): void {
   const expected = Bun.stripANSI(renderMarkdown(markdown, { workspaceRoot: dir, cols }))
     .split("\n")
     .map((l) => l.trimEnd());
@@ -252,19 +261,10 @@ function isDivider(row: string): boolean {
   return /^ {2}─{8,}$/.test(row);
 }
 
-let dir: string;
-
-beforeEach(async () => {
-  dir = realpathSync(await mkdtemp(path.join(os.tmpdir(), "sift-tui-")));
-  await writeFile(path.join(dir, "hello.txt"), "hello world\n");
-});
-
-afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
-});
-
 describe("runInteractive (regression specs)", () => {
   test("streams reasoning, colored file diffs, backtick pills, slash commands, and multi-turn history", async () => {
+    const dir = tempDir();
+    await writeFile(path.join(dir, "hello.txt"), "hello world\n");
     const provider = new ScriptedProvider([
       {
         reasoningChunks: ["Let me inspect ", "hello.txt first."],
@@ -287,6 +287,7 @@ describe("runInteractive (regression specs)", () => {
     ]);
     const models: string[] = [];
     const s = startSession({
+      dir,
       cols: 80,
       rows: 40,
       provider,
@@ -347,6 +348,7 @@ describe("runInteractive (regression specs)", () => {
     const paragraphs = [words(1, 30), words(31, 30), words(61, 30)].map((p) => p.join(" "));
     const reply = paragraphs.join("\n\n");
     const s = startSession({
+      dir: tempDir(),
       cols: 60,
       rows: 12,
       provider: new PacedProvider([{ chunks: chunked(reply, 24) }]),
@@ -383,6 +385,7 @@ describe("runInteractive (regression specs)", () => {
     const code = "stock <= threshold && stock > 0 && !discontinued";
     const reply = `- both cases pass silently and poison it, which filters rows on \`${code}\` w0001`;
     const s = startSession({
+      dir: tempDir(),
       cols: 60,
       rows: 24,
       registry: createRegistry([bash]),
@@ -413,7 +416,7 @@ describe("runInteractive (regression specs)", () => {
         throw new Error("upstream failed\ntry again later");
       },
     };
-    const s = startSession({ cols: 60, rows: 12, provider });
+    const s = startSession({ dir: tempDir(), cols: 60, rows: 12, provider });
     await s.ask("go");
     const all = await allLines(s.screen);
     const first = all.findIndex((l) => l.includes("upstream failed"));
@@ -425,6 +428,7 @@ describe("runInteractive (regression specs)", () => {
   test("a single list item longer than 14 rows never vanishes while still streaming", async () => {
     const reply = `- ${words(1, 160).join(" ")}`;
     const s = startSession({
+      dir: tempDir(),
       cols: 60,
       rows: 12,
       provider: new PacedProvider([{ chunks: chunked(reply, 30) }]),
@@ -435,7 +439,7 @@ describe("runInteractive (regression specs)", () => {
     expectWordsNeverVanish(frames);
     const all = await allLines(s.screen);
     expect(all.filter((l) => HAS_TOKEN.test(l)).length).toBeGreaterThan(14);
-    expectRenderedReply(all, reply, 60);
+    expectRenderedReply(s.dir, all, reply, 60);
     await s.exit();
   });
 
@@ -450,6 +454,7 @@ describe("runInteractive (regression specs)", () => {
       reply.slice(reply.indexOf("\n===") + 3),
     ];
     const s = startSession({
+      dir: tempDir(),
       cols: 60,
       rows: 12,
       provider: new PacedProvider([{ chunks }], 40),
@@ -461,13 +466,14 @@ describe("runInteractive (regression specs)", () => {
     expect(all.filter((l) => l.includes("Other title"))).toEqual(["  ▌ Other title"]);
     expect(all.some((l) => /^\s*(-{2,}|={2,})\s*$/.test(l))).toBe(false);
     expectWordsNeverVanish(await Promise.all(s.frames));
-    expectRenderedReply(all, reply, 60);
+    expectRenderedReply(s.dir, all, reply, 60);
     await s.exit();
   });
 
   test("table separator row updates header row in place without leaving raw pipes behind", async () => {
     const reply = `${words(1, 30).join(" ")}\n\n| Name | Qty |\n|:--|--:|\n| apple | 3 |\n| pear | 10 |\n\nDone w0031.`;
     const s = startSession({
+      dir: tempDir(),
       cols: 60,
       rows: 12,
       provider: new PacedProvider([{ chunks: chunked(reply, 9) }], 15),
@@ -480,7 +486,7 @@ describe("runInteractive (regression specs)", () => {
     expect(all).toContain("  apple │   3");
     expect(all).toContain("  pear  │  10");
     expectWordsNeverVanish(await Promise.all(s.frames));
-    expectRenderedReply(all, reply, 60);
+    expectRenderedReply(s.dir, all, reply, 60);
     await s.exit();
   });
 
@@ -490,6 +496,7 @@ describe("runInteractive (regression specs)", () => {
       .join("\n");
     const reply = `Here is the fix:\n\n\`\`\`ts\n${code}\n\`\`\`\n\nAfter w0031.`;
     const s = startSession({
+      dir: tempDir(),
       cols: 60,
       rows: 12,
       provider: new PacedProvider([{ chunks: chunked(reply, 40) }]),
@@ -508,7 +515,7 @@ describe("runInteractive (regression specs)", () => {
     expect(all.findIndex((l) => l.includes("After w0031"))).toBeGreaterThan(
       all.findIndex((l) => l.startsWith("  ╰──")),
     );
-    expectRenderedReply(all, reply, 60);
+    expectRenderedReply(s.dir, all, reply, 60);
     await s.exit();
   });
 
@@ -516,6 +523,7 @@ describe("runInteractive (regression specs)", () => {
     const items = (from: number) => `- ${words(from, 12).join(" ")}\n`;
     const reply = `${items(1)}${items(13)}${items(25)}\n${items(37)}${items(49)}\nTail w0061.`;
     const s = startSession({
+      dir: tempDir(),
       cols: 60,
       rows: 12,
       provider: new PacedProvider([{ chunks: chunked(reply, 11) }]),
@@ -525,7 +533,7 @@ describe("runInteractive (regression specs)", () => {
     expectWordsNeverVanish(await Promise.all(s.frames));
     const all = await allLines(s.screen);
     expect(all.filter((l) => l.startsWith("  • "))).toHaveLength(5);
-    expectRenderedReply(all, reply, 60);
+    expectRenderedReply(s.dir, all, reply, 60);
     await s.exit();
   });
 
@@ -534,6 +542,7 @@ describe("runInteractive (regression specs)", () => {
     const reply = `${parent}\n  - ${words(61, 8).join(" ")}\n  - ${words(69, 8).join(" ")}\n- ${words(77, 6).join(" ")}`;
     const chunks = [`${parent}\n  -`, ...chunked(reply.slice(parent.length + 4), 12)];
     const s = startSession({
+      dir: tempDir(),
       cols: 60,
       rows: 12,
       provider: new PacedProvider([{ chunks }], 40),
@@ -544,13 +553,14 @@ describe("runInteractive (regression specs)", () => {
     const all = await allLines(s.screen);
     expect(all.some((l) => l.includes("▸"))).toBe(false);
     expect(all.find((l) => l.includes("w0061"))).toStartWith("    • w0061");
-    expectRenderedReply(all, reply, 60);
+    expectRenderedReply(s.dir, all, reply, 60);
     await s.exit();
   });
 
   test("multi-row inline spans do not leave raw markers or drop words when closing delimiter shifts wrapping", async () => {
     const reply = `Intro ${words(1, 5).join(" ")} **${words(6, 30).join(" ")}** then *${words(36, 20).join(" ")}* and \`${words(56, 6).join(" ")}\` end ${words(62, 3).join(" ")}.`;
     const s = startSession({
+      dir: tempDir(),
       cols: 60,
       rows: 12,
       provider: new PacedProvider([{ chunks: chunked(reply, 7) }]),
@@ -560,7 +570,7 @@ describe("runInteractive (regression specs)", () => {
     expectWordsNeverVanish(await Promise.all(s.frames));
     const all = await allLines(s.screen);
     expect(all.some((l) => /[*`]/.test(l))).toBe(false);
-    expectRenderedReply(all, reply, 60);
+    expectRenderedReply(s.dir, all, reply, 60);
     await s.exit();
   });
 
@@ -568,6 +578,7 @@ describe("runInteractive (regression specs)", () => {
     const paragraphs = Array.from({ length: 10 }, (_, i) => words(i * 200 + 1, 200).join(" "));
     const reply = paragraphs.join("\n\n");
     const s = startSession({
+      dir: tempDir(),
       cols: 180,
       rows: 45,
       provider: new ScriptedProvider([{ chunks: [reply], reply: text(reply) }]),
@@ -586,7 +597,7 @@ describe("runInteractive (regression specs)", () => {
         expect(Bun.stringWidth(line)).toBeLessThanOrEqual(cols - 2);
       }
       expect([...(all.join(" ").match(TOKEN) ?? [])]).toEqual(words(1, 2000));
-      expectRenderedReply(all, reply, cols);
+      expectRenderedReply(s.dir, all, reply, cols);
     };
 
     await check(180, 45);
@@ -609,6 +620,7 @@ describe("runInteractive (regression specs)", () => {
       words(141, 80).join(" "),
     ].join("\n\n");
     const s = startSession({
+      dir: tempDir(),
       cols: 80,
       rows: 16,
       provider: new PacedProvider([{ chunks: chunked(reply, 20) }], 8),
@@ -628,7 +640,7 @@ describe("runInteractive (regression specs)", () => {
     for (const line of all.filter((l) => HAS_TOKEN.test(l))) {
       expect(Bun.stringWidth(line)).toBeLessThanOrEqual(88);
     }
-    expectRenderedReply(all, reply, 90);
+    expectRenderedReply(s.dir, all, reply, 90);
     const visible = await s.screen.visible();
     expect(visible.filter(isDivider)).toHaveLength(2);
     expect(visible.at(-1)).toEndWith(`${MODEL} · thinking`);
@@ -645,7 +657,7 @@ for (const [key, code] of [
       { chunks: ["partial answer"], hang: true },
       { chunks: ["recovered"], reply: text("recovered") },
     ]);
-    const s = startSession({ cols: 100, rows: 20, provider });
+    const s = startSession({ dir: tempDir(), cols: 100, rows: 20, provider });
     await s.send("start");
     await waitFor(s.screen, (rows) => rows.some((row) => row.includes("partial answer")));
     s.stdin.send("next prompt\r");
@@ -670,7 +682,7 @@ test("thinking only affects display and clear leaves earlier output visible", as
     { reply: text("second") },
     { reply: text("third") },
   ]);
-  const s = startSession({ cols: 100, rows: 30, provider });
+  const s = startSession({ dir: tempDir(), cols: 100, rows: 30, provider });
   await waitFor(s.screen, (rows) => rows.some((row) => row.includes("❯")));
   s.stdin.send("/thinking\r");
   await s.ask("first");
@@ -689,7 +701,7 @@ test("thinking only affects display and clear leaves earlier output visible", as
 test("SIGTERM during streaming restores the terminal and removes listeners", async () => {
   const provider = new ScriptedProvider([{ chunks: ["working"], hang: true }]);
   const stream = spyOn(provider, "stream");
-  const s = startSession({ cols: 100, rows: 20, provider });
+  const s = startSession({ dir: tempDir(), cols: 100, rows: 20, provider });
   await s.send("start");
   await waitFor(s.screen, (rows) => rows.some((row) => row.includes("working")));
   s.signals.emit("SIGTERM");
@@ -711,7 +723,7 @@ test("streamed progress and provider errors are scrubbed before rendering", asyn
     },
     { chunks: ["recovered"], reply: text("recovered") },
   ]);
-  const s = startSession({ cols: 100, rows: 20, provider });
+  const s = startSession({ dir: tempDir(), cols: 100, rows: 20, provider });
   s.out.redact(secret);
   await s.ask("start");
   await s.ask("retry");
@@ -726,7 +738,7 @@ test("streamed progress and provider errors are scrubbed before rendering", asyn
 
 test("each turn stops its spinner before the next prompt or exit", async () => {
   const provider = new ScriptedProvider([{ reply: text("one") }, { reply: text("two") }]);
-  const s = startSession({ cols: 100, rows: 20, provider });
+  const s = startSession({ dir: tempDir(), cols: 100, rows: 20, provider });
   const start = spyOn(globalThis, "setInterval");
   const stop = spyOn(globalThis, "clearInterval");
   try {
@@ -746,6 +758,7 @@ test("each turn stops its spinner before the next prompt or exit", async () => {
 test("a failed direct model change reports the error and keeps the session usable", async () => {
   const provider = new ScriptedProvider([{ reply: text("ok") }]);
   const s = startSession({
+    dir: tempDir(),
     cols: 100,
     rows: 20,
     provider,
@@ -764,6 +777,7 @@ test("a failed direct model change reports the error and keeps the session usabl
 
 for (const cols of [40, 60])
   test(`rows too wide for ${cols} columns are shortened with an ellipsis, not cut at the edge`, async () => {
+    const dir = tempDir();
     const workspace = path.join(
       dir,
       "a-workspace-folder-with-a-rather-long-name",
@@ -785,6 +799,7 @@ for (const cols of [40, 60])
     const command =
       "printf '%s\\n' alpha beta gamma delta epsilon zeta eta theta iota kappa lambda";
     const s = startSession({
+      dir,
       cols,
       rows: 24,
       workspace,
@@ -822,6 +837,7 @@ for (const cols of [60, 100])
       Promise.withResolvers<{ id: string; name?: string; contextWindow?: number }[]>();
     let signal: AbortSignal | undefined;
     const s = startSession({
+      dir: tempDir(),
       cols,
       rows: 30,
       provider: new ScriptedProvider([]),
@@ -865,6 +881,7 @@ for (const cols of [60, 100])
 
 test("plan and API defaults stay distinct, a failed save keeps the picker open", async () => {
   const s = startSession({
+    dir: tempDir(),
     cols: 100,
     rows: 30,
     provider: new ScriptedProvider([]),
@@ -896,7 +913,7 @@ test("plan and API defaults stay distinct, a failed save keeps the picker open",
   s.stdin.send("\x1b[B\x13");
   await see("Saved effort default");
   await see("chatgpt/test-model · effort high · thinking");
-  const file = path.join(dir, "defaults.json");
+  const file = path.join(s.dir, "defaults.json");
   expect(await Bun.file(file).json()).toEqual({
     version: 1,
     configs: {
@@ -919,7 +936,12 @@ test("plan and API defaults stay distinct, a failed save keeps the picker open",
 });
 
 test("typing an unknown effort selects the typed level on Enter and default clears it", async () => {
-  const s = startSession({ cols: 100, rows: 20, provider: new ScriptedProvider([]) });
+  const s = startSession({
+    dir: tempDir(),
+    cols: 100,
+    rows: 20,
+    provider: new ScriptedProvider([]),
+  });
   const see = (text: string) => waitFor(s.screen, (lines) => lines.join("\n").includes(text), 700);
   await see("❯");
   s.stdin.send("/effort\r");
@@ -932,6 +954,7 @@ test("typing an unknown effort selects the typed level on Enter and default clea
 });
 
 test("saving the active model skips switch/effort warnings, no-op keys keep errors, and duplicate ids do not trap navigation", async () => {
+  const dir = tempDir();
   const file = path.join(dir, "defaults.json");
   await writeFile(
     file,
@@ -943,6 +966,7 @@ test("saving the active model skips switch/effort warnings, no-op keys keep erro
   const defaults = new Defaults(path.join(dir, "config.json"), { provider: "test", model: MODEL });
   await defaults.load([]);
   const s = startSession({
+    dir,
     cols: 100,
     rows: 30,
     defaults,
@@ -992,7 +1016,7 @@ test("/usage distinguishes zero reads from unknown writes and suppresses partial
     },
     { reply: text("two") },
   ]);
-  const s = startSession({ cols: 80, rows: 30, provider });
+  const s = startSession({ dir: tempDir(), cols: 80, rows: 30, provider });
   await waitFor(s.screen, (rows) => rows.some((r) => r.includes("❯")));
   s.stdin.send("/usage\r");
   await waitFor(s.screen, (rows) => rows.some((row) => row.includes("No model calls yet.")));
