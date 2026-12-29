@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
 import type { ToolError } from "./errors";
-import type { ToolContext } from "./registry";
+import type { FileChange, ToolContext } from "./registry";
 
 export const BOM = "\uFEFF";
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true });
+const EXACT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export type ToolErrorClass = new (message: string, options?: ErrorOptions) => ToolError;
 
@@ -31,6 +33,23 @@ export function decodeUtf8(
   } catch (err: unknown) {
     throw new Err(`${tool}: ${rel} is not valid UTF-8; use bash to change it`, { cause: err });
   }
+}
+
+// Decodes the written bytes because encoding replaces lone surrogates in the tool's own string.
+export function describeBytes(
+  before: Uint8Array | undefined,
+  after: Uint8Array,
+): Pick<FileChange, "before" | "after" | "beforeHash" | "afterHash"> {
+  return {
+    before: before ? EXACT_UTF8.decode(before) : "",
+    after: EXACT_UTF8.decode(after),
+    ...(before ? { beforeHash: sha256(before) } : {}),
+    afterHash: sha256(after),
+  };
+}
+
+function sha256(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
 }
 
 export async function readBytes(

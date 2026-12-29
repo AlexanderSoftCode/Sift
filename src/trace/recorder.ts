@@ -4,6 +4,7 @@ import path from "node:path";
 import type { AgentEvent } from "../agent/events";
 import { APIError } from "../provider/errors";
 import type { Message, ToolDefinition } from "../provider/types";
+import { logChange } from "./changes";
 import { runId } from "./paths";
 import type { LogRecord } from "./schema";
 
@@ -163,9 +164,12 @@ export function createRecorder(opts: Options): Recorder {
             break;
           }
           case "tool_end": {
-            // FileChange includes absolute paths and both full file snapshots.
-            const { callId, content, error } = event;
-            append({ ...meta, type: event.type, data: { callId, content, error } });
+            const { callId, content, error, change } = event;
+            append({
+              ...meta,
+              type: event.type,
+              data: { callId, content, error, change: change && logChange(change, opts.scrub) },
+            });
             break;
           }
           case "agent_start":

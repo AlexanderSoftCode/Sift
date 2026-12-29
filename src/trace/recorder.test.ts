@@ -21,10 +21,10 @@ import {
 import { ReadTracker } from "../tools/read_tracker";
 import { createRegistry } from "../tools/registry";
 import { Workspace } from "../tools/workspace";
-import { runsDir } from "./paths";
+import { logPath, runsDir } from "./paths";
 import { readLog } from "./reader";
 import { createRecorder } from "./recorder";
-import type { LogRecord } from "./schema";
+import { LogRecord } from "./schema";
 
 function history(records: LogRecord[]) {
   const messages: Message[] = [];
@@ -233,9 +233,11 @@ test("use only absolute XDG state directories", () => {
   expect(runsDir({ XDG_STATE_HOME: dir })).toBe(path.join(dir, "sift", "runs"));
 });
 
-test("tool output keeps absolute paths and file-change snapshots are dropped", async () => {
+test("tool_end keeps its output and logs only the changed lines of a file, without its absolute path", async () => {
   const { recorder, file } = setup();
-  const content = `${path.join(dir, "src", "a.ts")} ${dir}-other`;
+  const content = `${path.join(dir, "output")} ${dir}-other`;
+  const beforeHash = "a".repeat(64);
+  const afterHash = "b".repeat(64);
   recorder.record({
     type: "tool_end",
     agentId: "0",
@@ -245,15 +247,93 @@ test("tool output keeps absolute paths and file-change snapshots are dropped", a
       path: "src/a.ts",
       absPath: path.join(dir, "src", "a.ts"),
       kind: "edit",
-      before: "private before",
-      after: "private after",
+      before: "private\nold\r\nprivate\nlast",
+      after: "private\nnew\r\nprivate\nlast\n",
+      beforeHash,
+      afterHash,
     },
   });
   recorder.close();
   const raw = await Bun.file(file).text();
   expect(raw).not.toContain("private");
+  expect(raw).not.toContain(path.join(dir, "src"));
   const { records } = await readLog(file);
-  expect(records[1]?.data).toEqual({ callId: "a", content });
+  expect(records[1]?.data).toEqual({
+    callId: "a",
+    content,
+    change: {
+      path: "src/a.ts",
+      kind: "edit",
+      beforeHash,
+      afterHash,
+      diff: [
+        { start: 1, removed: "old\r\n", added: "new\r\n" },
+        { start: 3, removed: "last", added: "last\n" },
+      ],
+    },
+  });
+});
+
+test("a change names the fields redaction altered, not ones that contain the marker", async () => {
+  const { recorder, out, file } = setup();
+  out.redact("sk-secret-1");
+  const add = (name: string, before: string, after: string) =>
+    recorder.record({
+      type: "tool_end",
+      agentId: "0",
+      callId: "a",
+      content: "",
+      change: {
+        path: name,
+        absPath: name,
+        kind: "overwrite",
+        before,
+        after,
+        beforeHash: "a".repeat(64),
+        afterHash: "b".repeat(64),
+      },
+    });
+  add("a", "x\n", "[redacted]\n");
+  add("a", "x\n", "key=sk-secret-1\n");
+  add("a", "key=sk-secret-1\n", "x\n");
+  add("sk-secret-1/a", "x\n", "y\n");
+  recorder.close();
+  expect(await Bun.file(file).text()).not.toContain("sk-secret-1");
+  const { records } = await readLog(file);
+  expect(records.flatMap((r) => (r.type === "tool_end" ? [r.data.change?.redacted] : []))).toEqual([
+    undefined,
+    ["diff"],
+    ["diff"],
+    ["path"],
+  ]);
+});
+
+test("a created file is logged without a beforeHash, and any other change with one", () => {
+  const parse = (kind: string, beforeHash?: string) =>
+    LogRecord.safeParse({
+      v: 1,
+      seq: 1,
+      elapsedMs: 0,
+      agentId: "0",
+      type: "tool_end",
+      data: {
+        callId: "a",
+        content: "",
+        change: { path: "a", kind, beforeHash, afterHash: "b".repeat(64), diff: [] },
+      },
+    }).success;
+  const hash = "a".repeat(64);
+  expect([parse("create"), parse("edit"), parse("overwrite")]).toEqual([true, false, false]);
+  expect([parse("create", hash), parse("edit", hash), parse("overwrite", hash)]).toEqual([
+    false,
+    true,
+    true,
+  ]);
+});
+
+test("logged paths use / where the OS separator is a backslash, and keep it in file names elsewhere", () => {
+  expect(logPath("src\\a.ts", "\\")).toBe("src/a.ts");
+  expect(logPath("src/a\\b.ts", "/")).toBe("src/a\\b.ts");
 });
 
 test("invalid UTF-8 in a complete line is corruption, not replacement text", async () => {

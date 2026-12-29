@@ -7,12 +7,17 @@ import { z } from "zod";
 import { ToolCall, ToolDefinition } from "../provider/types";
 import { executeReadFile } from "./read_file";
 import { ReadTracker } from "./read_tracker";
-import { createRegistry, type ToolContext } from "./registry";
+import { createRegistry, type FileChange, type ToolContext } from "./registry";
 import { Workspace, WorkspaceError } from "./workspace";
 import { executeWriteFile, WriteFileArgs, WriteFileError, writeFileTool } from "./write_file";
 
 const BOM_BYTES = [0xef, 0xbb, 0xbf];
+const BOM = "\uFEFF";
 const isRoot = process.getuid?.() === 0;
+
+function sha256(data: string | Uint8Array): string {
+  return new Bun.CryptoHasher("sha256").update(data).digest("hex");
+}
 
 describe("writeFileTool definition", () => {
   test("satisfies canonical ToolDefinition envelope schema", () => {
@@ -416,6 +421,34 @@ describe("executeWriteFile", () => {
     });
   });
 
+  describe("reported change", () => {
+    test.each([
+      ["CRLF", "a\r\nb\r\n", "a\nc\n", "a\r\nc\r\n"],
+      ["BOM", `${BOM}a\n`, "b\n", `${BOM}b\n`],
+      ["CRLF to LF in a mixed file", "a\r\nb\n", "a\nb\n", "a\nb\n"],
+      ["final newline removed", "a\n", "a", "a"],
+      ["emptied", "a\n", "", ""],
+      ["emptied, keeping the BOM", `${BOM}a\n`, "", BOM],
+      ["empty before", "", "a", "a"],
+      ["created", undefined, `${BOM}a\r\n`, `${BOM}a\r\n`],
+      ["created empty", undefined, "", ""],
+      ["lone surrogate", "a", "\uD800", "\uFFFD"],
+    ])("text and hashes match the disk: %s", async (_, before, content, after) => {
+      const changes: FileChange[] = [];
+      if (before !== undefined) {
+        await put("a.txt", before);
+        await executeReadFile(ctx, { path: "a.txt" });
+      }
+      await executeWriteFile(
+        { ...ctx, onFileChange: (c) => changes.push(c) },
+        { path: "a.txt", content },
+      );
+      expect(changes).toMatchObject([{ before: before ?? "", after, afterHash: sha256(after) }]);
+      expect(changes[0]?.beforeHash).toBe(before === undefined ? undefined : sha256(before));
+      expect(sha256(await Bun.file(path.join(root, "a.txt")).bytes())).toBe(sha256(after));
+    });
+  });
+
   describe("writes in place", () => {
     test("a hard link keeps pointing at the same content", async () => {
       await put("a.txt", "old\n");
@@ -560,6 +593,7 @@ describe("executeWriteFile", () => {
           kind: "create",
           before: "",
           after: "x\n",
+          afterHash: sha256("x\n"),
           startLine: 1,
         },
       });

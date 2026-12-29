@@ -1,7 +1,15 @@
 import { z } from "zod";
 import { ToolError } from "./errors";
 import { defineTool, type ToolContext } from "./registry";
-import { BOM, decodeUtf8, hasBom, readBytes, statIfExists, writeText } from "./text_file";
+import {
+  BOM,
+  decodeUtf8,
+  describeBytes,
+  hasBom,
+  readBytes,
+  statIfExists,
+  writeText,
+} from "./text_file";
 
 const ENCODER = new TextEncoder();
 const MAX_LISTED_LINES = 10;
@@ -94,8 +102,7 @@ export async function executeEditFile(ctx: ToolContext, args: EditFileArgs): Pro
     path: rel,
     absPath: abs,
     kind: "edit",
-    before: original,
-    after: updated,
+    ...describeBytes(bytes, encoded),
     startLine,
   });
   return `edited ${rel} (line ${startLine})`;

@@ -25,8 +25,8 @@ export function computeDiff(before: string, after: string, contextLines = 3): Fi
 }
 
 function splitLines(text: string): string[] {
-  if (text === "") return [];
-  const lf = text.replaceAll("\r\n", "\n");
+  const lf = text.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
+  if (lf === "") return [];
   const lines = lf.split("\n");
   if (lines.length > 1 && lines.at(-1) === "") lines.pop();
   return lines;
