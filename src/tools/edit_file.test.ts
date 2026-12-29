@@ -15,13 +15,17 @@ import {
 } from "./edit_file";
 import { executeReadFile } from "./read_file";
 import { ReadTracker } from "./read_tracker";
-import { createRegistry, type ToolContext } from "./registry";
+import { createRegistry, type FileChange, type ToolContext } from "./registry";
 import { Workspace, WorkspaceError } from "./workspace";
 import { executeWriteFile } from "./write_file";
 
 const BOM = "\uFEFF";
 const isRoot = process.getuid?.() === 0;
 const KEEP_BOM = new TextDecoder("utf-8", { ignoreBOM: true });
+
+function sha256(data: string | Uint8Array): string {
+  return new Bun.CryptoHasher("sha256").update(data).digest("hex");
+}
 
 function notFound(rel: string): string {
   return `edit_file: old_string not found in ${rel}; it must match exactly, including whitespace and indentation`;
@@ -672,6 +676,28 @@ describe("executeEditFile", () => {
     });
   });
 
+  describe("reported change", () => {
+    test.each([
+      ["CRLF", "a\r\nb\r\n", "a", "x\ny", "x\r\ny\r\nb\r\n"],
+      ["mixed endings", "a\r\nb\nc", "b", "x", "a\r\nx\nc"],
+      ["BOM", `${BOM}a\n`, "a", "x", `${BOM}x\n`],
+      ["doubled BOM", `${BOM}${BOM}a\r\n`, "a", "x", `${BOM}${BOM}x\r\n`],
+      ["no final newline", "a\nb", "b", "", "a\n"],
+      ["lone surrogate", "a\n", "a", "\uD800", "\uFFFD\n"],
+    ])("text and hashes match the disk: %s", async (_, before, old_string, new_string, after) => {
+      const changes: FileChange[] = [];
+      await prepared("a.txt", before);
+      await executeEditFile(
+        { ...ctx, onFileChange: (c) => changes.push(c) },
+        { path: "a.txt", old_string, new_string },
+      );
+      expect(changes).toMatchObject([
+        { before, after, beforeHash: sha256(before), afterHash: sha256(after) },
+      ]);
+      expect(sha256(await Bun.file(abs("a.txt")).bytes())).toBe(sha256(after));
+    });
+  });
+
   describe("writes in place", () => {
     test("a hard link keeps pointing at the same content", async () => {
       await prepared("a.txt", "old\n");
@@ -1041,6 +1067,8 @@ describe("executeEditFile", () => {
           kind: "edit",
           before: "keep\n",
           after: "x\n",
+          beforeHash: sha256("keep\n"),
+          afterHash: sha256("x\n"),
           startLine: 1,
         },
       });

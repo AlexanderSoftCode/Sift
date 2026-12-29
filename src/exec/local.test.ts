@@ -70,7 +70,7 @@ function ignoringTermJob(name: string): string {
 /** Keep the output pipe open outside the shell's group, even without a setsid utility. */
 function escapedHolder(pidTarget?: string): string {
   const redirect = pidTarget ? ` > "${pidTarget}"` : "";
-  return `bun -e 'const p = Bun.spawn(["sleep", "5"], { detached: true, stdout: "inherit", stderr: "inherit" }); console.log(p.pid); p.unref()'${redirect}`;
+  return `bun -e 'const p = Bun.spawn(["sleep", "5"], { detached: true, stdout: "inherit", stderr: "inherit" }); console.log(String(p.pid)); p.unref()'${redirect}`;
 }
 
 function readPid(file: string): number {

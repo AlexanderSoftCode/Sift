@@ -68,6 +68,7 @@ describe("formatFileChange", () => {
         kind: "edit",
         before: "const a = 1;\nconst b = 2;\n",
         after: "const a = 1;\nconst b = 3;\nconst c = 4;\n",
+        afterHash: "",
         startLine: 2,
       },
       90,
@@ -222,6 +223,7 @@ describe("formatFileChange wrapping", () => {
     kind: "edit" as const,
     before,
     after,
+    afterHash: "",
   });
   const plain = (lines: string[]) => lines.map((l) => Bun.stripANSI(l));
 

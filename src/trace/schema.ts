@@ -45,6 +45,22 @@ const selection = z.object({
   effort: z.string().optional(),
 });
 
+const loggedChange = z
+  .object({
+    path: z.string(),
+    kind: z.enum(["edit", "create", "overwrite"]),
+    beforeHash: z.hash("sha256").optional(),
+    afterHash: z.hash("sha256"),
+    diff: z.array(
+      z.object({ start: z.int().nonnegative(), removed: z.string(), added: z.string() }),
+    ),
+    redacted: z.array(z.enum(["path", "diff"])).optional(),
+  })
+  .refine((c) => (c.kind === "create") === (c.beforeHash === undefined), {
+    error: "only a created file has no beforeHash",
+  });
+export type LoggedChange = z.infer<typeof loggedChange>;
+
 export const LogRecord = z.discriminatedUnion("type", [
   record(
     "run_start",
@@ -97,6 +113,7 @@ export const LogRecord = z.discriminatedUnion("type", [
           "internal",
         ])
         .optional(),
+      change: loggedChange.optional(),
     }),
   ),
   record("turn_end", z.object({ turn: z.int().positive(), usage })),

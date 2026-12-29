@@ -1,5 +1,6 @@
+import type { DiffLine } from "../../diff";
 import type { FileChange } from "../../tools/registry";
-import { computeDiff, type DiffLine } from "../diff";
+import { computeDiff } from "../diff";
 
 const RESET = "\x1b[0m";
 const NBSP = "\u00a0";

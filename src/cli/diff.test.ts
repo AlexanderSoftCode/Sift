@@ -47,6 +47,12 @@ describe("computeDiff", () => {
     expect(diff.hunks).toEqual([]);
   });
 
+  test("ignores a leading BOM", () => {
+    const diff = computeDiff("\uFEFFa\nb\n", "\uFEFFx\nb\n");
+    expect(diff.hunks[0]?.lines.map((l) => l.text)).toEqual(["a", "x", "b"]);
+    expect(computeDiff("\uFEFFa\n", "a\n").hunks).toEqual([]);
+  });
+
   test("large divergent inputs fall back cleanly without stalling", () => {
     const before = Array.from({ length: 600 }, (_, i) => `old-${i}`).join("\n");
     const after = Array.from({ length: 600 }, (_, i) => `new-${i}`).join("\n");

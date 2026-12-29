@@ -6,6 +6,7 @@ import { defineTool, type ToolContext } from "./registry";
 import {
   BOM,
   decodeUtf8,
+  describeBytes,
   hasBom,
   mapWriteError,
   readBytes,
@@ -47,7 +48,7 @@ export async function executeWriteFile(ctx: ToolContext, args: WriteFileArgs): P
   const info = await statIfExists(file);
 
   let bytes: Uint8Array;
-  let before = "";
+  let old: Uint8Array | undefined;
   if (info) {
     if (!info.isFile()) {
       throw new WriteFileError(`write_file: ${rel} is not a file`);
@@ -64,9 +65,8 @@ export async function executeWriteFile(ctx: ToolContext, args: WriteFileArgs): P
       );
     }
 
-    const old = await readBytes(file, rel, "write_file", WriteFileError);
+    old = await readBytes(file, rel, "write_file", WriteFileError);
     const oldText = decodeUtf8(old, rel, "write_file", WriteFileError);
-    before = oldText;
     bytes = ENCODER.encode(matchExisting(args.content, old, oldText));
     if (Bun.deepEquals(bytes, old)) {
       return `[no changes: ${rel} already has this content]`;
@@ -88,8 +88,7 @@ export async function executeWriteFile(ctx: ToolContext, args: WriteFileArgs): P
     path: rel,
     absPath: abs,
     kind: info ? "overwrite" : "create",
-    before,
-    after: args.content,
+    ...describeBytes(old, bytes),
     startLine: 1,
   });
 

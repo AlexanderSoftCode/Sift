@@ -8,8 +8,11 @@ export interface FileChange {
   readonly path: string;
   readonly absPath: string;
   readonly kind: "edit" | "create" | "overwrite";
+  /** Exactly what is on disk, line endings and BOM included */
   readonly before: string;
   readonly after: string;
+  readonly beforeHash?: string;
+  readonly afterHash: string;
   readonly startLine?: number;
 }
 
