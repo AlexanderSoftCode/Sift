@@ -6,70 +6,28 @@ import { ReadTracker } from "../tools/read_tracker";
 import { createRegistry, defineTool } from "../tools/registry";
 import { Workspace } from "../tools/workspace";
 import { APIError } from "./errors";
-import { type FetchLike, type OpenAICompatOptions, OpenAICompatProvider } from "./openai";
+import {
+  error,
+  fakeFetch,
+  final,
+  fixture,
+  pieces,
+  type Reply,
+  REQ,
+  run,
+  sse,
+  stream,
+  texts,
+  tracked,
+} from "./fake_fetch";
+import { type OpenAICompatOptions, OpenAICompatProvider } from "./openai";
 import { ResponsesProvider } from "./responses";
 import { MANAGE_USAGE_URL } from "./retry";
-import type { Message, ModelRequest, ProviderEvent, ToolDefinition } from "./types";
+import type { Message, ProviderEvent, ToolDefinition } from "./types";
 import { callUsage, UNKNOWN_USAGE } from "./types";
 
 const TOKEN = "eyJ-access-SECRET-0987654321";
 const ORIGIN = "https://api.test/v1/responses#gpt-test";
-const enc = new TextEncoder();
-
-interface Call {
-  readonly url: string;
-  readonly body: Record<string, unknown>;
-  readonly headers: Headers;
-  readonly signal: AbortSignal;
-}
-
-type Reply = (call: Call) => Response;
-
-const tracked = new WeakMap<Response, { cancelled: boolean }>();
-
-function stream(signal: AbortSignal, parts: readonly string[]): Response {
-  const queue = [...parts];
-  const state = { cancelled: false };
-  const body = new ReadableStream<Uint8Array>({
-    start(c) {
-      signal.addEventListener(
-        "abort",
-        () => {
-          try {
-            c.error(signal.reason);
-          } catch {}
-        },
-        { once: true },
-      );
-    },
-    async pull(c) {
-      const part = queue.shift();
-      if (part === undefined) {
-        c.close();
-        return;
-      }
-      if (part === "STALL") {
-        await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
-        return;
-      }
-      c.enqueue(enc.encode(part));
-    },
-    cancel() {
-      state.cancelled = true;
-    },
-  });
-  const res = new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
-  tracked.set(res, state);
-  return res;
-}
-
-function sse(parts: readonly string[]): Reply {
-  return (call) => stream(call.signal, parts);
-}
-
-function error(status: number, body = "", headers: Record<string, string> = {}): Reply {
-  return () => new Response(body, { status, headers });
-}
 
 function times(n: number, reply: Reply): Reply[] {
   return Array<Reply>(n).fill(reply);
@@ -153,32 +111,10 @@ function argsDelta(id: string, delta: string): string {
   });
 }
 
-async function fixture(name: string): Promise<string> {
-  return Bun.file(new URL(`./fixtures/${name}.sse`, import.meta.url)).text();
-}
-
-function pieces(text: string, size: number): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < text.length; i += size) out.push(text.slice(i, i + size));
-  return out;
-}
-
 function setup(replies: Reply[], extra: Partial<OpenAICompatOptions> = {}) {
-  const calls: Call[] = [];
+  const { fetch, calls } = fakeFetch(replies);
   const sleeps: number[] = [];
   const keyArgs: unknown[] = [];
-  const fetchFn: FetchLike = async (url, init) => {
-    const call: Call = {
-      url,
-      body: JSON.parse(init.body as string) as Record<string, unknown>,
-      headers: new Headers(init.headers),
-      signal: init.signal as AbortSignal,
-    };
-    calls.push(call);
-    const reply = replies[calls.length - 1];
-    if (!reply) throw new Error(`no reply for request ${calls.length}`);
-    return reply(call);
-  };
   const options: OpenAICompatOptions = {
     baseUrl: "https://api.test/v1/",
     model: "gpt-test",
@@ -186,7 +122,7 @@ function setup(replies: Reply[], extra: Partial<OpenAICompatOptions> = {}) {
       keyArgs.push(opts);
       return TOKEN;
     },
-    fetch: fetchFn,
+    fetch,
     sleep: async (ms) => {
       sleeps.push(ms);
     },
@@ -197,42 +133,8 @@ function setup(replies: Reply[], extra: Partial<OpenAICompatOptions> = {}) {
   return { provider: new ResponsesProvider(options), options, calls, sleeps, keyArgs };
 }
 
-const REQ: ModelRequest = {
-  messages: [
-    { role: "system", content: "sys" },
-    { role: "user", content: "hi" },
-  ],
-  tools: [],
-};
-
-async function run(
-  provider: { stream(req: ModelRequest, signal: AbortSignal): AsyncIterable<ProviderEvent> },
-  req: ModelRequest = REQ,
-): Promise<{ events: ProviderEvent[]; error?: APIError }> {
-  const events: ProviderEvent[] = [];
-  try {
-    for await (const e of provider.stream(req, new AbortController().signal)) events.push(e);
-    return { events };
-  } catch (err) {
-    if (!(err instanceof APIError)) throw err;
-    return { events, error: err };
-  }
-}
-
-function texts(events: readonly ProviderEvent[]): string[] {
-  return events.flatMap((e) => (e.type === "text_delta" ? [e.text] : []));
-}
-
 function reasoning(events: readonly ProviderEvent[]): string[] {
   return events.flatMap((e) => (e.type === "reasoning_delta" ? [e.text] : []));
-}
-
-function final(events: readonly ProviderEvent[]) {
-  const last = events.at(-2);
-  if (last?.type !== "done") throw new Error("no done event");
-  const end = events.at(-1);
-  if (end?.type !== "attempt_end") throw new Error("no attempt_end");
-  return { ...last, usage: end.usage };
 }
 
 const MSG_DONE = {

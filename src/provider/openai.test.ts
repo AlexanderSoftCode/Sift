@@ -8,100 +8,34 @@ import { Workspace } from "../tools/workspace";
 import { CREDENTIAL_ENV_NAMES } from "./credentials";
 import { APIError } from "./errors";
 import {
+  error,
+  fakeFetch,
+  final,
+  fixture,
+  never,
+  type Part,
+  pieces,
+  type Reply,
+  REQ,
+  run,
+  sse,
+  stream,
+  texts,
+  tracked,
+} from "./fake_fetch";
+import {
   abortableSleep,
   DEFAULT_HEADERS_TIMEOUT_MS,
   DEFAULT_IDLE_TIMEOUT_MS,
-  type FetchLike,
   type OpenAICompatOptions,
   OpenAICompatProvider,
 } from "./openai";
-import type { Message, ModelRequest, ProviderEvent, ToolDefinition } from "./types";
+import type { Message, ProviderEvent, ToolDefinition } from "./types";
 import { callUsage } from "./types";
 
 const KEY = "sk-test-SECRET-1234567890";
 const NOW = Date.parse("2026-12-02T12:00:00Z");
 const ORIGIN = "https://api.test/v1/chat/completions#test-model";
-const enc = new TextEncoder();
-
-type Part = string | { wait: number };
-
-interface Call {
-  readonly url: string;
-  readonly init: RequestInit & { timeout?: boolean };
-  readonly body: Record<string, unknown>;
-  readonly headers: Headers;
-  readonly signal: AbortSignal;
-}
-
-type Reply = (call: Call) => Response | Promise<Response>;
-
-function never(signal: AbortSignal): Promise<never> {
-  return new Promise((_, reject) => {
-    if (signal.aborted) reject(signal.reason);
-    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-  });
-}
-
-const tracked = new WeakMap<Response, { cancelled: boolean }>();
-
-function stream(signal: AbortSignal, parts: readonly Part[], init?: ResponseInit): Response {
-  const queue = [...parts];
-  const state = { cancelled: false };
-  const body = new ReadableStream<Uint8Array>({
-    start(c) {
-      signal.addEventListener(
-        "abort",
-        () => {
-          try {
-            c.error(signal.reason);
-          } catch {}
-        },
-        { once: true },
-      );
-    },
-    async pull(c) {
-      for (;;) {
-        const part = queue.shift();
-        if (part === undefined) {
-          c.close();
-          return;
-        }
-        if (part === "STALL") {
-          await never(signal).catch(() => {});
-          return;
-        }
-        if (part === "DROP") {
-          c.error(new TypeError("socket connection was closed unexpectedly"));
-          return;
-        }
-        if (typeof part === "object") {
-          await Bun.sleep(part.wait);
-          continue;
-        }
-        c.enqueue(enc.encode(part));
-        return;
-      }
-    },
-    cancel() {
-      state.cancelled = true;
-    },
-  });
-  const res = new Response(body, {
-    status: 200,
-    headers: { "content-type": "text/event-stream" },
-    ...init,
-  });
-  tracked.set(res, state);
-  return res;
-}
-
-function sse(parts: readonly Part[], init?: ResponseInit): Reply {
-  return (call) => stream(call.signal, parts, init);
-}
-
-function error(status: number, body = "", headers: Record<string, string> = {}): Reply {
-  return () => new Response(body, { status, headers });
-}
 
 function data(obj: unknown): string {
   return `data: ${JSON.stringify(obj)}\n\n`;
@@ -115,33 +49,10 @@ const OPENING = data({ choices: [{ index: 0, delta: { role: "assistant", content
 const STOP = textChunk("", "stop");
 const DONE = "data: [DONE]\n\n";
 
-async function fixture(name: string): Promise<string> {
-  return Bun.file(new URL(`./fixtures/${name}.sse`, import.meta.url)).text();
-}
-
-function pieces(text: string, size: number): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < text.length; i += size) out.push(text.slice(i, i + size));
-  return out;
-}
-
 function setup(replies: Reply[], extra: Partial<OpenAICompatOptions> = {}) {
-  const calls: Call[] = [];
+  const { fetch, calls } = fakeFetch(replies);
   const sleeps: number[] = [];
   let keyCalls = 0;
-  const fetchFn: FetchLike = async (url, init) => {
-    const call: Call = {
-      url,
-      init,
-      body: JSON.parse(init.body as string) as Record<string, unknown>,
-      headers: new Headers(init.headers),
-      signal: init.signal as AbortSignal,
-    };
-    calls.push(call);
-    const reply = replies[calls.length - 1];
-    if (!reply) throw new Error(`no reply for request ${calls.length}`);
-    return reply(call);
-  };
   const provider = new OpenAICompatProvider({
     baseUrl: "https://api.test/v1",
     model: "test-model",
@@ -149,7 +60,7 @@ function setup(replies: Reply[], extra: Partial<OpenAICompatOptions> = {}) {
       keyCalls++;
       return KEY;
     },
-    fetch: fetchFn,
+    fetch,
     sleep: async (ms) => {
       sleeps.push(ms);
     },
@@ -158,41 +69,6 @@ function setup(replies: Reply[], extra: Partial<OpenAICompatOptions> = {}) {
     ...extra,
   });
   return { provider, calls, sleeps, keyCalls: () => keyCalls };
-}
-
-const REQ: ModelRequest = {
-  messages: [
-    { role: "system", content: "sys" },
-    { role: "user", content: "hi" },
-  ],
-  tools: [],
-};
-
-async function run(
-  provider: OpenAICompatProvider,
-  req: ModelRequest = REQ,
-  signal: AbortSignal = new AbortController().signal,
-): Promise<{ events: ProviderEvent[]; error?: APIError }> {
-  const events: ProviderEvent[] = [];
-  try {
-    for await (const e of provider.stream(req, signal)) events.push(e);
-    return { events };
-  } catch (err) {
-    if (!(err instanceof APIError)) throw err;
-    return { events, error: err };
-  }
-}
-
-function texts(events: readonly ProviderEvent[]): string[] {
-  return events.flatMap((e) => (e.type === "text_delta" ? [e.text] : []));
-}
-
-function final(events: readonly ProviderEvent[]) {
-  const last = events.at(-2);
-  if (last?.type !== "done") throw new Error("no done event");
-  const end = events.at(-1);
-  if (end?.type !== "attempt_end") throw new Error("no attempt_end");
-  return { ...last, usage: end.usage };
 }
 
 describe("defaults", () => {

@@ -73,8 +73,12 @@ export function json(body: unknown, status = 200): Response {
   });
 }
 
+// Generating an RSA key takes about 50 ms, so every fakeAuth() in a file shares one.
+let sharedKey: Promise<SigningKey> | undefined;
+
 export async function fakeAuth(): Promise<FakeAuth> {
-  const key = await signingKey("k1");
+  sharedKey ??= signingKey("k1");
+  const key = await sharedKey;
   const requests: FakeAuth["requests"] = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",

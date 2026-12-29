@@ -12,7 +12,6 @@ import { ScriptedProvider, text } from "../provider/scripted";
 import { resolveRipgrep } from "../tools/ripgrep";
 import { HELP, parseCliArgs, UsageError } from "./args";
 import { parseConfig } from "./config";
-import type { CancelSignal, SignalSource } from "./exit";
 import { Output } from "./output";
 import { ProviderSet } from "./providers";
 import {
@@ -22,25 +21,12 @@ import {
   type ProviderSettings,
   runCli,
 } from "./run";
+import { FakeSignals } from "./test_signals";
 import { MemoryStream } from "./test_streams";
 import type { InteractiveOptions } from "./tui/interactive";
 
 const TOKEN = "access-token-SECRET-123456";
 const FILE = "/home/u/.config/sift/config.json";
-
-class FakeSignals implements SignalSource {
-  readonly listeners = new Map<CancelSignal, Set<() => void>>();
-  on(signal: CancelSignal, listener: () => void) {
-    if (!this.listeners.has(signal)) this.listeners.set(signal, new Set());
-    this.listeners.get(signal)?.add(listener);
-  }
-  off(signal: CancelSignal, listener: () => void) {
-    this.listeners.get(signal)?.delete(listener);
-  }
-  count(): number {
-    return [...this.listeners.values()].reduce((n, set) => n + set.size, 0);
-  }
-}
 
 let base: string;
 let root: string;

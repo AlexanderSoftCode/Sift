@@ -12,10 +12,10 @@ import { RipgrepNotFoundError, resolveRipgrep } from "../tools/ripgrep";
 import { LogRecord } from "../trace/schema";
 import { ONE_SHOT_NOTICE } from "./context";
 import { Defaults } from "./defaults";
-import type { CancelSignal, SignalSource } from "./exit";
 import { SYSTEM_PROMPT } from "./prompt";
 import { type CliOptions, type ProviderSettings, runCli } from "./run";
 import { describeTurnEnd } from "./tui/turn";
+import { FakeSignals } from "./test_signals";
 import { MemoryStream } from "./test_streams";
 import type { InteractiveOptions } from "./tui/interactive";
 import { TestScreen } from "./tui/test_screen";
@@ -27,23 +27,6 @@ function parseLog(log: string): LogRecord[] {
     .trimEnd()
     .split("\n")
     .map((line) => LogRecord.parse(JSON.parse(line)));
-}
-
-class FakeSignals implements SignalSource {
-  readonly listeners = new Map<CancelSignal, Set<() => void>>();
-  on(signal: CancelSignal, listener: () => void) {
-    if (!this.listeners.has(signal)) this.listeners.set(signal, new Set());
-    this.listeners.get(signal)?.add(listener);
-  }
-  off(signal: CancelSignal, listener: () => void) {
-    this.listeners.get(signal)?.delete(listener);
-  }
-  send(signal: CancelSignal) {
-    for (const listener of this.listeners.get(signal) ?? []) listener();
-  }
-  count(): number {
-    return [...this.listeners.values()].reduce((n, set) => n + set.size, 0);
-  }
 }
 
 let base: string;

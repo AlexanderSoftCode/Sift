@@ -78,6 +78,9 @@ These are easy to break and are pinned by tests.
 - `\x1b[3J` is emitted only during a full redraw.
 
 **Tests**
+- Each test owns its state, so tests that mostly wait can use `test.concurrent`. Tests that mock a global stay serial.
+- Wait for a condition, not a fixed sleep, unless the delay is what's being tested.
+- Share a helper once a second file needs it, and create expensive fixtures once per file.
 - Never assert the order of stdout and stderr.
 - Background-job tests wait on a ready file, or they flake.
 - Screen tests read scrollback and screen in one `TestScreen.lines()` call.

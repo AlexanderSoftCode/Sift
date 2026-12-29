@@ -184,7 +184,7 @@ describe("LocalExecutor: process group cleanup", () => {
 });
 
 describe("LocalExecutor: timeout", () => {
-  test("kills a command and its background child at the timeout", async () => {
+  test.concurrent("kills a command and its background child at the timeout", async () => {
     const start = performance.now();
     const r = await run("echo $$; sleep 100 & sleep 100", { timeoutMs: 300 });
     expect(performance.now() - start).toBeLessThan(2000);
@@ -192,13 +192,13 @@ describe("LocalExecutor: timeout", () => {
     expectGroupGone(pgidOf(r));
   });
 
-  test("escalates to SIGKILL when SIGTERM is ignored", async () => {
+  test.concurrent("escalates to SIGKILL when SIGTERM is ignored", async () => {
     const r = await run("echo $$; trap '' TERM; sleep 100", { timeoutMs: 200 });
     expect(r).toMatchObject({ timedOut: true, exitCode: null, signal: "SIGKILL" });
     expectGroupGone(pgidOf(r));
   });
 
-  test("waits for the grace period before SIGKILL", async () => {
+  test.concurrent("waits for the grace period before SIGKILL", async () => {
     const start = performance.now();
     const r = await run(
       "echo $$; trap '' TERM; sleep 100",
@@ -210,14 +210,14 @@ describe("LocalExecutor: timeout", () => {
     expectGroupGone(pgidOf(r));
   });
 
-  test("keeps output written before the timeout", async () => {
+  test.concurrent("keeps output written before the timeout", async () => {
     const r = await run("echo $$; echo before; sleep 100", { timeoutMs: 300 });
     expect(text(r).split("\n")[1]).toBe("before");
   });
 });
 
 describe("LocalExecutor: background processes", () => {
-  test("kills background processes left when the shell exits", async () => {
+  test.concurrent("kills background processes left when the shell exits", async () => {
     const start = performance.now();
     const r = await run("echo $$; sleep 100 & echo started");
     expect(performance.now() - start).toBeLessThan(2000);
@@ -226,19 +226,19 @@ describe("LocalExecutor: background processes", () => {
     expectGroupGone(pgidOf(r));
   });
 
-  test("escalates background processes that ignore SIGTERM", async () => {
+  test.concurrent("escalates background processes that ignore SIGTERM", async () => {
     const r = await run(`echo $$; ${ignoringTermJob("bg-escalate")}; echo started`);
     expect(r.backgroundKilled).toBe(true);
     expectGroupGone(pgidOf(r));
   });
 
-  test("a background job the shell waits for is not killed", async () => {
+  test.concurrent("a background job the shell waits for is not killed", async () => {
     const r = await run("(sleep 0.1; echo late) & wait");
     expect(text(r)).toBe("late\n");
     expect(r.backgroundKilled).toBe(false);
   });
 
-  test("stops reading when a detached process keeps the output open", async () => {
+  test.concurrent("stops reading when a detached process keeps the output open", async () => {
     const start = performance.now();
     const r = await run(`echo $$; ${escapedHolder()}; echo x`);
     const [pgid, escaped, last] = text(r).split("\n");
@@ -252,61 +252,73 @@ describe("LocalExecutor: background processes", () => {
     }
   });
 
-  test("the timeout does not fire during background cleanup after the shell exited", async () => {
-    const r = await run(
-      `echo $$; ${ignoringTermJob("bg-timer")}; echo x`,
-      { timeoutMs: 400 },
-      { ...FAST, killGraceMs: 1000 },
-    );
-    expect(r).toMatchObject({ backgroundKilled: true, timedOut: false, exitCode: 0 });
-    expectGroupGone(pgidOf(r));
-  });
+  test.concurrent(
+    "the timeout does not fire during background cleanup after the shell exited",
+    async () => {
+      const r = await run(
+        `echo $$; ${ignoringTermJob("bg-timer")}; echo x`,
+        { timeoutMs: 400 },
+        { ...FAST, killGraceMs: 1000 },
+      );
+      expect(r).toMatchObject({ backgroundKilled: true, timedOut: false, exitCode: 0 });
+      expectGroupGone(pgidOf(r));
+    },
+  );
 
-  test("the timeout does not fire during the drain wait after the shell exited", async () => {
-    const r = await run(
-      `echo $$; ${escapedHolder()}; echo x`,
-      { timeoutMs: 400 },
-      { ...FAST, drainTimeoutMs: 1000 },
-    );
-    const escaped = Number(text(r).split("\n")[1]);
-    try {
-      expect(r).toMatchObject({ outputDetached: true, timedOut: false, exitCode: 0 });
-    } finally {
-      process.kill(escaped, "SIGKILL");
-    }
-  });
+  test.concurrent(
+    "the timeout does not fire during the drain wait after the shell exited",
+    async () => {
+      const r = await run(
+        `echo $$; ${escapedHolder()}; echo x`,
+        { timeoutMs: 400 },
+        { ...FAST, drainTimeoutMs: 1000 },
+      );
+      const escaped = Number(text(r).split("\n")[1]);
+      try {
+        expect(r).toMatchObject({ outputDetached: true, timedOut: false, exitCode: 0 });
+      } finally {
+        process.kill(escaped, "SIGKILL");
+      }
+    },
+  );
 });
 
 describe("LocalExecutor: cancel", () => {
-  test("an already-aborted signal rejects with its reason and spawns nothing", async () => {
-    const file = pidFile("never.pid");
-    const controller = new AbortController();
-    const reason = new Error("stop");
-    controller.abort(reason);
-    await expect(run(`echo $$ > ${file}`, { signal: controller.signal })).rejects.toBe(reason);
-    expect(() => readFileSync(file)).toThrow();
-  });
+  test.concurrent(
+    "an already-aborted signal rejects with its reason and spawns nothing",
+    async () => {
+      const file = pidFile("never.pid");
+      const controller = new AbortController();
+      const reason = new Error("stop");
+      controller.abort(reason);
+      await expect(run(`echo $$ > ${file}`, { signal: controller.signal })).rejects.toBe(reason);
+      expect(() => readFileSync(file)).toThrow();
+    },
+  );
 
-  test("a string abort reason is rethrown as-is", async () => {
+  test.concurrent("a string abort reason is rethrown as-is", async () => {
     const controller = new AbortController();
     controller.abort("ctrl-c");
     await expect(run("true", { signal: controller.signal })).rejects.toBe("ctrl-c");
   });
 
-  test("aborting a running command kills its group and rejects with the reason", async () => {
-    const file = pidFile("abort.pid");
-    const controller = new AbortController();
-    const reason = new Error("cancelled by user");
-    setTimeout(() => controller.abort(reason), 150);
-    const start = performance.now();
-    await expect(
-      run(`echo $$ > ${file}; sleep 100 & sleep 100`, { signal: controller.signal }),
-    ).rejects.toBe(reason);
-    expect(performance.now() - start).toBeLessThan(2000);
-    expectGroupGone(readPid(file));
-  });
+  test.concurrent(
+    "aborting a running command kills its group and rejects with the reason",
+    async () => {
+      const file = pidFile("abort.pid");
+      const controller = new AbortController();
+      const reason = new Error("cancelled by user");
+      setTimeout(() => controller.abort(reason), 150);
+      const start = performance.now();
+      await expect(
+        run(`echo $$ > ${file}; sleep 100 & sleep 100`, { signal: controller.signal }),
+      ).rejects.toBe(reason);
+      expect(performance.now() - start).toBeLessThan(2000);
+      expectGroupGone(readPid(file));
+    },
+  );
 
-  test("abort skips the SIGTERM grace", async () => {
+  test.concurrent("abort skips the SIGTERM grace", async () => {
     const file = pidFile("abort-grace.pid");
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 150);
@@ -322,7 +334,7 @@ describe("LocalExecutor: cancel", () => {
     expectGroupGone(readPid(file));
   });
 
-  test("abort interrupts a timeout's grace wait", async () => {
+  test.concurrent("abort interrupts a timeout's grace wait", async () => {
     const file = pidFile("abort-timeout.pid");
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 400);
@@ -338,7 +350,7 @@ describe("LocalExecutor: cancel", () => {
     expectGroupGone(readPid(file));
   });
 
-  test("abort interrupts the grace wait for leftover background processes", async () => {
+  test.concurrent("abort interrupts the grace wait for leftover background processes", async () => {
     const file = pidFile("abort-bg.pid");
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 300);
@@ -354,7 +366,7 @@ describe("LocalExecutor: cancel", () => {
     expectGroupGone(readPid(file));
   });
 
-  test("abort interrupts the drain wait", async () => {
+  test.concurrent("abort interrupts the drain wait", async () => {
     const file = pidFile("abort-drain.pid");
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 500);
