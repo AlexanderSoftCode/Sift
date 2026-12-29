@@ -162,7 +162,6 @@ export class StreamAssembler {
     return {
       message,
       finishReason: this.finishReason,
-      usage: this.usage,
       model: this.model,
       rawUsage: this.rawUsage,
     };

@@ -190,7 +190,9 @@ function texts(events: readonly ProviderEvent[]): string[] {
 function final(events: readonly ProviderEvent[]) {
   const last = events.at(-2);
   if (last?.type !== "done") throw new Error("no done event");
-  return last;
+  const end = events.at(-1);
+  if (end?.type !== "attempt_end") throw new Error("no attempt_end");
+  return { ...last, usage: end.usage };
 }
 
 describe("defaults", () => {
@@ -1230,9 +1232,14 @@ test("tool fragments start output timing without blocking a retry, including usa
     firstOutputMs: 4,
     durationMs: 8,
     error: { status: 502 },
-    usage: { ...callUsage({ inputTokens: 0 }), calls: 0 },
+    usage: callUsage({ inputTokens: 0 }),
   });
-  expect(events.at(-1)).toEqual({ type: "attempt_end", attempt: 2, durationMs: 4 });
+  expect(events.at(-1)).toEqual({
+    type: "attempt_end",
+    attempt: 2,
+    durationMs: 4,
+    usage: callUsage({}),
+  });
 });
 
 test("a throwing attempt listener escapes without sending another request", async () => {

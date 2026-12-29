@@ -64,6 +64,11 @@ export class ScriptedProvider implements Provider {
       type: "done",
       message: step.reply,
       finishReason: step.finishReason ?? (calls.length > 0 ? "tool_calls" : "stop"),
+    };
+    yield {
+      type: "attempt_end",
+      attempt: 1,
+      durationMs: 0,
       usage: step.usage ?? UNKNOWN_USAGE,
     };
   }

@@ -66,7 +66,7 @@ export const LogRecord = z.discriminatedUnion("type", [
       durationMs: count,
       firstOutputMs: count.optional(),
       error: cause.optional(),
-      usage: usage.optional(),
+      usage,
     }),
   ),
   record("turn_start", z.object({ turn: z.int().positive() })),
@@ -75,7 +75,6 @@ export const LogRecord = z.discriminatedUnion("type", [
     z.object({
       message: Message.refine((m) => m.role === "assistant"),
       finishReason: z.enum(["stop", "tool_calls", "length", "content_filter", "other"]),
-      usage,
       model: z.string().optional(),
       rawUsage: z.record(z.string(), z.unknown()).optional(),
     }),

@@ -7,7 +7,7 @@ import path from "node:path";
 import { APIError } from "../provider/errors";
 import { calls, type Script, ScriptedProvider, text, toolCall } from "../provider/scripted";
 import type { Provider } from "../provider/types";
-import { callUsage, UNKNOWN_USAGE } from "../provider/types";
+import { callUsage } from "../provider/types";
 import { RipgrepNotFoundError, resolveRipgrep } from "../tools/ripgrep";
 import { LogRecord } from "../trace/schema";
 import { ONE_SHOT_NOTICE } from "./context";
@@ -365,7 +365,6 @@ describe("runCli: signals", () => {
           type: "done",
           message: text("finished"),
           finishReason: "stop",
-          usage: UNKNOWN_USAGE,
         };
         signals.send("SIGINT");
       },
