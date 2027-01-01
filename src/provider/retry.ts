@@ -17,6 +17,15 @@ interface PlanErrorRule {
 
 const PLAN_ERRORS = new Map<string, PlanErrorRule>([
   [
+    "insufficient_quota",
+    {
+      kind: "rate_limit",
+      retryable: false,
+      format: (msg) =>
+        `${msg} (check API billing at https://platform.openai.com/account/billing/overview)`,
+    },
+  ],
+  [
     "subscription_sharing_usage_limit_exceeded",
     {
       kind: "rate_limit",

@@ -357,6 +357,29 @@ describe("retries", () => {
     expect(sleeps).toEqual([2000]);
   });
 
+  test.each(["HTTP", "stream"])(
+    "insufficient_quota over %s fails without retrying",
+    async (via) => {
+      const body = { error: { code: "insufficient_quota", message: "Quota exceeded" } };
+      const reply =
+        via === "HTTP"
+          ? error(429, JSON.stringify(body), { "retry-after": "2", "x-should-retry": "true" })
+          : sse([data(body)]);
+      const { provider, calls, sleeps } = setup([reply, sse([STOP, DONE])]);
+      const { error: err } = await run(provider);
+      expect(calls).toHaveLength(1);
+      expect(sleeps).toEqual([]);
+      expect([err?.kind, err?.code, err?.retryable]).toEqual([
+        "rate_limit",
+        "insufficient_quota",
+        false,
+      ]);
+      expect(err?.retryAfterMs).toBeUndefined();
+      expect(err?.message).toContain("Quota exceeded");
+      expect(err?.message).toContain("https://platform.openai.com/account/billing/overview");
+    },
+  );
+
   test("without Retry-After, backoff doubles from 500 ms", async () => {
     const { provider, sleeps } = setup([error(500), error(502), error(503), sse([STOP, DONE])]);
     const { error: err } = await run(provider);
